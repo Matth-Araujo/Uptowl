@@ -5,6 +5,11 @@ export interface GraphicsPresetConfig {
   label: string;
   maxPixelRatio: number;
   shadowsEnabled: boolean;
+  environmentEnabled: boolean;
+  environmentIntensity: number;
+  skydomeEnabled: boolean;
+  skydomeClouds: boolean;
+  contactShadowsEnabled: boolean;
   bloomEnabled: boolean;
   bloomStrength: number;
   bloomThreshold: number;
@@ -18,6 +23,11 @@ export const GRAPHICS_PRESETS: Record<GraphicsQuality, GraphicsPresetConfig> = {
     label: 'Desempenho (60 FPS Máx)',
     maxPixelRatio: 1.0,
     shadowsEnabled: false,
+    environmentEnabled: false,
+    environmentIntensity: 0,
+    skydomeEnabled: true,
+    skydomeClouds: false,
+    contactShadowsEnabled: true,
     bloomEnabled: false,
     bloomStrength: 0,
     bloomThreshold: 1.0,
@@ -29,22 +39,32 @@ export const GRAPHICS_PRESETS: Record<GraphicsQuality, GraphicsPresetConfig> = {
     label: 'Equilibrado (Recomendado)',
     maxPixelRatio: 1.5,
     shadowsEnabled: true,
+    environmentEnabled: true,
+    environmentIntensity: 0.38,
+    skydomeEnabled: true,
+    skydomeClouds: true,
+    contactShadowsEnabled: true,
     bloomEnabled: true,
     bloomStrength: 0.28,
     bloomThreshold: 0.88,
     bloomRadius: 0.42,
-    toneMappingExposure: 1.08,
+    toneMappingExposure: 1.04,
   },
   high: {
     id: 'high',
     label: 'Alto (Cinematográfico)',
     maxPixelRatio: 2.0,
     shadowsEnabled: true,
+    environmentEnabled: true,
+    environmentIntensity: 0.52,
+    skydomeEnabled: true,
+    skydomeClouds: true,
+    contactShadowsEnabled: true,
     bloomEnabled: true,
     bloomStrength: 0.4,
     bloomThreshold: 0.82,
     bloomRadius: 0.55,
-    toneMappingExposure: 1.1,
+    toneMappingExposure: 1.06,
   },
 };
 

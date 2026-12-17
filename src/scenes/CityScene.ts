@@ -15,11 +15,17 @@ import { CityNPCManager } from '@/engine/world/CityNPCManager';
 import { CityPedestrianSystem } from '@/engine/world/CityPedestrianSystem';
 import { CityTrafficSystem } from '@/engine/world/CityTrafficSystem';
 import { RainEffect } from '@/engine/world/RainEffect';
+import { Skydome } from '@/engine/world/Skydome';
+import { computeDrivingFov, expDamp, expDampAngle } from '@/simulation/cameraMath';
+import { getGraphicsPreset, type GraphicsQuality } from '@/simulation/graphicsSettings';
 import { getAtmosphereState } from '@/simulation/weather';
 import { useGameStore } from '@/store/useGameStore';
 import type { CharacterAppearance, OwnedVehicle } from '@/types/game';
 
 const CITY_WORLD_BOUND = 290;
+const BASE_CAMERA_FOV = 58;
+const SPRINT_CAMERA_FOV = 61;
+const MAX_DRIVING_FOV = 72;
 
 /**
  * Open City Scene (Phase 3A + 3B + Phase 4 Arcade Driving):
@@ -39,6 +45,7 @@ export class CityScene implements SceneController {
   private traffic: CityTrafficSystem | null = null;
   private pedestrians: CityPedestrianSystem | null = null;
   private rain: RainEffect | null = null;
+  private skydome: Skydome | null = null;
 
   private playerRig: CharacterRig | null = null;
   private charController: CharacterController | null = null;
@@ -50,8 +57,13 @@ export class CityScene implements SceneController {
   private isDriving = false;
   private chaseCamYaw = 0;
   private chaseCamPitch = 0.25;
+  private chaseCamTargetYaw = 0;
+  private chaseCamTargetPitch = 0.25;
   private chaseCamDistance = 7.4;
+  private chaseCamCurrentDistance = 7.4;
+  private chaseManualLookCooldown = 0;
   private readonly chaseCamLookTarget = new THREE.Vector3();
+  private readonly chasePivotScratch = new THREE.Vector3();
 
   private sunLight: THREE.DirectionalLight | null = null;
   private hemiLight: THREE.HemisphereLight | null = null;
@@ -88,6 +100,10 @@ export class CityScene implements SceneController {
 
     this.rain = new RainEffect();
     this.scene.add(this.rain.object);
+
+    this.skydome = new Skydome(480, 1);
+    this.onGraphicsQualityChanged(useGameStore.getState().graphicsQuality);
+    this.scene.add(this.skydome.mesh);
 
     const store = useGameStore.getState();
     const returnLoc = store.lastCityReturnLocationId
@@ -204,7 +220,11 @@ export class CityScene implements SceneController {
     this.isDriving = true;
     this.playerRig.root.visible = false;
     this.chaseCamYaw = this.vehicleController.getYaw() + Math.PI;
+    this.chaseCamTargetYaw = this.chaseCamYaw;
     this.chaseCamPitch = 0.24;
+    this.chaseCamTargetPitch = 0.24;
+    this.chaseCamCurrentDistance = this.chaseCamDistance;
+    this.chaseManualLookCooldown = 0;
     this.chaseCamLookTarget.copy(this.vehicleController.getPosition());
     audioManager.playSfx('car_start');
     useGameStore.getState().setDrivingState(true, this.vehicleController.getSpeedKmh());
@@ -285,6 +305,12 @@ export class CityScene implements SceneController {
     return this.chunkManager?.getActiveChunkCount() ?? 0;
   }
 
+  onGraphicsQualityChanged(quality: GraphicsQuality): void {
+    const preset = getGraphicsPreset(quality);
+    this.skydome?.setVisible(preset.skydomeEnabled);
+    this.skydome?.setCloudsEnabled(preset.skydomeClouds);
+  }
+
   fixedUpdate(fixedDt: number, input: Readonly<InputState>): void {
     const store = useGameStore.getState();
     if (store.activeDialogueNpcId || store.contactsModalOpen || store.inventoryModalOpen) {
@@ -347,6 +373,15 @@ export class CityScene implements SceneController {
 
     const focusPos = this.getActiveFocusPosition();
 
+    // Update procedural skydome centered on focus point & blend horizon fog seamlessly
+    if (this.skydome) {
+      const palette = this.skydome.update(minuteOfDay, store.weather, focusPos, dt);
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.color.set(palette.horizonHex);
+      }
+      this.skyColor.set(palette.horizonHex);
+    }
+
     if (this.sunLight) {
       const sunAngle = (minuteOfDay / (24 * 60)) * Math.PI * 2 - Math.PI / 2;
       this.sunLight.position.set(
@@ -364,19 +399,25 @@ export class CityScene implements SceneController {
     // Camera & Player Rig update
     if (this.isDriving && this.vehicleController) {
       this.updateDrivingCamera(dt, input);
+      const speedKmh = this.vehicleController.getSpeedKmh();
+      this.updateCameraFov(computeDrivingFov(speedKmh, BASE_CAMERA_FOV, MAX_DRIVING_FOV, 180), dt);
 
       // Push speedometer at 8Hz max (never 60Hz to React)
       this.speedHudAccumulator += dt;
       if (this.speedHudAccumulator >= 0.12) {
         this.speedHudAccumulator = 0;
-        store.setDrivingState(true, this.vehicleController.getSpeedKmh());
+        store.setDrivingState(true, speedKmh);
       }
     } else if (this.charController && this.playerRig && this.thirdPersonCam) {
       const feet = this.charController.getFeetPosition();
+      const speedNorm = this.charController.getSpeedNormalized();
       this.playerRig.root.position.copy(feet);
       this.playerRig.root.rotation.y = this.charController.getYaw();
-      this.playerRig.updateAnimation(dt, this.charController.getSpeedNormalized());
+      this.playerRig.updateAnimation(dt, speedNorm);
+      this.playerRig.updateContactShadow(feet.y);
       this.thirdPersonCam.update(dt, input, feet, this.charController.getCollider());
+      const targetFov = input.sprint && speedNorm > 0.65 ? SPRINT_CAMERA_FOV : BASE_CAMERA_FOV;
+      this.updateCameraFov(targetFov, dt);
     }
 
     for (let i = 0; i < this.landmarkBeacons.length; i++) {
@@ -425,26 +466,44 @@ export class CityScene implements SceneController {
     }
   }
 
+  private updateCameraFov(targetFov: number, dt: number): void {
+    if (dt <= 0) return;
+    const nextFov = expDamp(this.camera.fov, targetFov, 5.5, dt);
+    if (Math.abs(nextFov - this.camera.fov) > 0.04) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
   private updateDrivingCamera(dt: number, input: Readonly<InputState>): void {
     if (!this.vehicleController || !this.physics) return;
     const carPos = this.vehicleController.getPosition();
     const carYaw = this.vehicleController.getYaw();
     const speedKmh = this.vehicleController.getSpeedKmh();
 
+    const yawSens = input.isPointerLocked ? 0.0028 : 0.0062;
+    const pitchSens = input.isPointerLocked ? 0.0023 : 0.005;
+
     if (Math.abs(input.lookX) > 0.01 || Math.abs(input.lookY) > 0.01) {
-      this.chaseCamYaw -= input.lookX * 0.0065;
-      this.chaseCamPitch = THREE.MathUtils.clamp(
-        this.chaseCamPitch + input.lookY * 0.005,
+      this.chaseCamTargetYaw -= input.lookX * yawSens;
+      this.chaseCamTargetPitch = THREE.MathUtils.clamp(
+        this.chaseCamTargetPitch + input.lookY * pitchSens,
         0.1,
         0.85,
       );
-    } else if (speedKmh > 4) {
-      // Gently auto-align camera behind the car while driving
-      const desiredBehindYaw = carYaw + Math.PI;
-      let diff = desiredBehindYaw - this.chaseCamYaw;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      this.chaseCamYaw += diff * Math.min(1, dt * 3.8);
+      this.chaseManualLookCooldown = 1.25;
+    } else {
+      this.chaseManualLookCooldown = Math.max(0, this.chaseManualLookCooldown - dt);
+      if (speedKmh > 4 && this.chaseManualLookCooldown <= 0 && dt > 0) {
+        // Gently auto-align camera behind the car while driving (after brief mouse-look cooldown)
+        this.chaseCamTargetYaw = expDampAngle(this.chaseCamTargetYaw, carYaw + Math.PI, 3.8, dt);
+        this.chaseCamTargetPitch = expDamp(this.chaseCamTargetPitch, 0.24, 2.2, dt);
+      }
+    }
+
+    if (dt > 0) {
+      this.chaseCamYaw = expDampAngle(this.chaseCamYaw, this.chaseCamTargetYaw, 14, dt);
+      this.chaseCamPitch = expDamp(this.chaseCamPitch, this.chaseCamTargetPitch, 14, dt);
     }
 
     this.chaseCamDistance = THREE.MathUtils.clamp(
@@ -453,35 +512,48 @@ export class CityScene implements SceneController {
       11.5,
     );
 
-    const pivot = new THREE.Vector3(carPos.x, carPos.y + 1.35, carPos.z);
-    this.chaseCamLookTarget.lerp(pivot, dt > 0 ? Math.min(1, dt * 14) : 1);
+    this.chasePivotScratch.set(carPos.x, carPos.y + 1.35, carPos.z);
+    if (dt > 0) {
+      this.chaseCamLookTarget.x = expDamp(this.chaseCamLookTarget.x, this.chasePivotScratch.x, 14, dt);
+      this.chaseCamLookTarget.y = expDamp(this.chaseCamLookTarget.y, this.chasePivotScratch.y, 14, dt);
+      this.chaseCamLookTarget.z = expDamp(this.chaseCamLookTarget.z, this.chasePivotScratch.z, 14, dt);
+    } else {
+      this.chaseCamLookTarget.copy(this.chasePivotScratch);
+    }
 
     const cosP = Math.cos(this.chaseCamPitch);
     const dirX = Math.sin(this.chaseCamYaw) * cosP;
     const dirY = Math.sin(this.chaseCamPitch);
     const dirZ = Math.cos(this.chaseCamYaw) * cosP;
 
-    let dist = this.chaseCamDistance + Math.min(1.4, speedKmh * 0.008);
+    let desiredDist = this.chaseCamDistance + Math.min(1.4, speedKmh * 0.008);
     const ray = new this.physics.rapier.Ray(
       { x: this.chaseCamLookTarget.x, y: this.chaseCamLookTarget.y, z: this.chaseCamLookTarget.z },
       { x: dirX, y: dirY, z: dirZ },
     );
     const hit = this.physics.world.castRay(
       ray,
-      dist + 0.4,
+      desiredDist + 0.4,
       true,
       undefined,
       undefined,
       this.vehicleController.getChassisCollider(),
     );
     if (hit !== null) {
-      dist = Math.max(2.2, hit.timeOfImpact - 0.35);
+      desiredDist = Math.max(2.2, hit.timeOfImpact - 0.35);
+    }
+
+    if (dt > 0) {
+      const distLambda = desiredDist < this.chaseCamCurrentDistance ? 24 : 7;
+      this.chaseCamCurrentDistance = expDamp(this.chaseCamCurrentDistance, desiredDist, distLambda, dt);
+    } else {
+      this.chaseCamCurrentDistance = desiredDist;
     }
 
     this.camera.position.set(
-      this.chaseCamLookTarget.x + dirX * dist,
-      Math.max(0.8, this.chaseCamLookTarget.y + dirY * dist),
-      this.chaseCamLookTarget.z + dirZ * dist,
+      this.chaseCamLookTarget.x + dirX * this.chaseCamCurrentDistance,
+      Math.max(0.8, this.chaseCamLookTarget.y + dirY * this.chaseCamCurrentDistance),
+      this.chaseCamLookTarget.z + dirZ * this.chaseCamCurrentDistance,
     );
     this.camera.lookAt(this.chaseCamLookTarget);
   }
@@ -549,6 +621,8 @@ export class CityScene implements SceneController {
     this.pedestrians = null;
     this.rain?.dispose();
     this.rain = null;
+    this.skydome?.dispose();
+    this.skydome = null;
 
     if (this.physics) {
       for (const body of this.staticBodies) {

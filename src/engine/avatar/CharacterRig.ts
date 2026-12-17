@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { AssetManager } from '@/engine/AssetManager';
+import { createContactShadowMesh } from '@/engine/world/ContactShadow';
 import { sanitizeAppearance } from '@/simulation/appearance';
 import type { CharacterAppearance } from '@/types/game';
 
@@ -112,6 +113,7 @@ export class CharacterRig {
   private leftCalf!: THREE.Mesh;
   private rightCalf!: THREE.Mesh;
 
+  private readonly contactShadow: THREE.Mesh;
   private glbModel: THREE.Object3D | null = null;
   private currentAppearance: CharacterAppearance;
   private currentHairKey = '';
@@ -204,6 +206,10 @@ export class CharacterRig {
       roughness: 0.08,
       metalness: 0.25,
     });
+
+    this.contactShadow = createContactShadowMesh(0.76, 0.68, 0.5);
+    this.contactShadow.position.y = 0.016;
+    this.root.add(this.contactShadow);
 
     this.buildProceduralRig();
     this.applyAppearance(this.currentAppearance);
@@ -982,6 +988,22 @@ export class CharacterRig {
     }
   }
 
+  /**
+   * Keeps the soft contact shadow pinned to the ground beneath the avatar while jumping.
+   */
+  updateContactShadow(heightAboveGround: number): void {
+    const h = Math.max(0, heightAboveGround);
+    const scaleY = this.root.scale.y || 1;
+    this.contactShadow.position.y = (-h + 0.016) / scaleY;
+    const fade = Math.max(0.1, 1 - h * 0.45);
+    const spread = 1 + h * 0.25;
+    this.contactShadow.scale.set(0.76 * spread, 0.68 * spread, 1);
+    const mat = this.contactShadow.material as THREE.MeshBasicMaterial;
+    if (mat.map) {
+      mat.opacity = 0.5 * fade;
+    }
+  }
+
   dispose(): void {
     this.clearContainer(this.hairContainer);
     this.clearContainer(this.topContainer);
@@ -1009,6 +1031,7 @@ export class CharacterRig {
     this.shoesSoleMat.dispose();
     this.accessoryMat.dispose();
     this.lensMat.dispose();
+    (this.contactShadow.material as THREE.Material).dispose();
     this.faceTexture?.dispose();
   }
 }

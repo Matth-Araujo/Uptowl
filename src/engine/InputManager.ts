@@ -19,11 +19,15 @@ export interface InputState {
   pointerNdcY: number;
   /** True on the frame a clean left-click (without drag) occurred on the canvas */
   primaryClickPressed: boolean;
+  /** True while the mouse cursor is locked to the canvas (GTA-style free look) */
+  isPointerLocked: boolean;
   gamepadConnected: boolean;
 }
 
 const GAMEPAD_DEADZONE = 0.16;
 const CLICK_DRAG_THRESHOLD_PX = 6;
+const MAX_POINTER_LOCK_DELTA = 180;
+const ESC_UNLOCK_GRACE_MS = 180;
 
 function applyDeadzone(value: number, deadzone: number = GAMEPAD_DEADZONE): number {
   if (Math.abs(value) < deadzone) return 0;
@@ -54,6 +58,10 @@ export class InputManager {
   private pendingPrimaryClick = false;
   private pointerNdcX = 0;
   private pointerNdcY = 0;
+  private pointerLockAllowed = false;
+  private pointerLocked = false;
+  private programmaticUnlock = false;
+  private lastPointerLockExitTime = -1000;
 
   private readonly state: InputState = {
     moveX: 0,
@@ -74,6 +82,7 @@ export class InputManager {
     pointerNdcX: 0,
     pointerNdcY: 0,
     primaryClickPressed: false,
+    isPointerLocked: false,
     gamepadConnected: false,
   };
 
@@ -89,9 +98,16 @@ export class InputManager {
     window.addEventListener('pointerup', this.handlePointerUp);
     element.addEventListener('wheel', this.handleWheel, { passive: false });
     element.addEventListener('contextmenu', this.handleContextMenu);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('pointerlockchange', this.handlePointerLockChange);
+    }
   }
 
   detach(): void {
+    this.exitPointerLock();
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
+    }
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleWindowBlur);
@@ -103,8 +119,41 @@ export class InputManager {
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
     this.targetElement = null;
+    this.pointerLocked = false;
+    this.pointerLockAllowed = false;
+    this.programmaticUnlock = false;
     this.keysDown.clear();
     this.keysJustPressed.clear();
+  }
+
+  /**
+   * Enables or disables GTA-style Pointer Lock on canvas click.
+   * Automatically releases pointer lock when disabled (e.g. pause, modals, build mode).
+   */
+  setPointerLockAllowed(allowed: boolean): void {
+    this.pointerLockAllowed = allowed;
+    if (!allowed) {
+      this.exitPointerLock();
+    }
+  }
+
+  isPointerLocked(): boolean {
+    return this.pointerLocked;
+  }
+
+  exitPointerLock(): void {
+    if (
+      typeof document !== 'undefined' &&
+      this.targetElement !== null &&
+      document.pointerLockElement === this.targetElement
+    ) {
+      this.programmaticUnlock = true;
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        this.programmaticUnlock = false;
+      }
+    }
   }
 
   poll(): Readonly<InputState> {
@@ -126,7 +175,9 @@ export class InputManager {
     let rotatePressed = this.keysJustPressed.has('KeyR');
     const buildModePressed = this.keysJustPressed.has('KeyB');
     const cancelPressed = this.keysJustPressed.has('KeyX') || this.keysJustPressed.has('Delete');
-    let pausePressed = this.keysJustPressed.has('Escape');
+    const recentlyUnlockedByEsc = performance.now() - this.lastPointerLockExitTime < ESC_UNLOCK_GRACE_MS;
+    let pausePressed =
+      this.keysJustPressed.has('Escape') && !this.pointerLocked && !recentlyUnlockedByEsc;
     const debugPressed = this.keysJustPressed.has('F3');
 
     // Gamepad API polling
@@ -196,6 +247,7 @@ export class InputManager {
     this.state.pointerNdcX = this.pointerNdcX;
     this.state.pointerNdcY = this.pointerNdcY;
     this.state.primaryClickPressed = this.pendingPrimaryClick;
+    this.state.isPointerLocked = this.pointerLocked;
     this.state.gamepadConnected = gamepadConnected;
 
     this.pendingLookX = 0;
@@ -221,6 +273,11 @@ export class InputManager {
       return;
     }
 
+    if (event.code === 'Escape' && this.pointerLocked) {
+      // Browser handles ESC by releasing pointer lock; do not also toggle pause on the same press
+      return;
+    }
+
     if (event.code === 'F3' || event.code === 'Space') {
       event.preventDefault();
     }
@@ -243,6 +300,35 @@ export class InputManager {
 
   private readonly handlePointerDown = (event: PointerEvent): void => {
     this.updatePointerNdc(event.clientX, event.clientY);
+
+    if (
+      this.pointerLockAllowed &&
+      !this.pointerLocked &&
+      event.button === 0 &&
+      event.target === this.targetElement &&
+      this.targetElement &&
+      typeof this.targetElement.requestPointerLock === 'function'
+    ) {
+      try {
+        const result = this.targetElement.requestPointerLock() as unknown;
+        if (result && typeof (result as Promise<void>).catch === 'function') {
+          (result as Promise<void>).catch(() => {
+            // Browser rejects rapid re-lock immediately after ESC; drag fallback remains active
+          });
+        }
+      } catch {
+        // Ignore SecurityError / unsupported browser
+      }
+      // Prevent the lock click itself from firing a primary world click on pointerup
+      this.activePointerButton = event.button;
+      this.pointerDownX = event.clientX;
+      this.pointerDownY = event.clientY;
+      this.lastPointerX = event.clientX;
+      this.lastPointerY = event.clientY;
+      this.pointerDragged = true;
+      return;
+    }
+
     if (event.button === 0 || event.button === 2) {
       this.activePointerButton = event.button;
       this.pointerDownX = event.clientX;
@@ -254,6 +340,14 @@ export class InputManager {
   };
 
   private readonly handlePointerMove = (event: PointerEvent): void => {
+    if (this.pointerLocked) {
+      const dx = Math.max(-MAX_POINTER_LOCK_DELTA, Math.min(MAX_POINTER_LOCK_DELTA, event.movementX));
+      const dy = Math.max(-MAX_POINTER_LOCK_DELTA, Math.min(MAX_POINTER_LOCK_DELTA, event.movementY));
+      this.pendingLookX += dx;
+      this.pendingLookY += dy;
+      return;
+    }
+
     this.updatePointerNdc(event.clientX, event.clientY);
     if (this.activePointerButton === null) return;
 
@@ -285,6 +379,30 @@ export class InputManager {
   private readonly handleWheel = (event: WheelEvent): void => {
     event.preventDefault();
     this.pendingZoomDelta += Math.sign(event.deltaY);
+  };
+
+  private readonly handlePointerLockChange = (): void => {
+    const locked =
+      typeof document !== 'undefined' &&
+      this.targetElement !== null &&
+      document.pointerLockElement === this.targetElement;
+
+    if (this.pointerLocked && !locked) {
+      if (!this.programmaticUnlock) {
+        this.lastPointerLockExitTime = performance.now();
+      }
+      this.programmaticUnlock = false;
+      this.activePointerButton = null;
+      this.pointerDragged = false;
+      this.pendingLookX = 0;
+      this.pendingLookY = 0;
+    } else if (!this.pointerLocked && locked) {
+      this.programmaticUnlock = false;
+      this.pendingLookX = 0;
+      this.pendingLookY = 0;
+    }
+
+    this.pointerLocked = locked;
   };
 
   private readonly handleContextMenu = (event: MouseEvent): void => {

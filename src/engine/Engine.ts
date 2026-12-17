@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -34,10 +35,11 @@ export class GameEngine {
   private physics: PhysicsWorld | null = null;
   private activeScene: SceneController | null = null;
 
-  // Stylized post-processing pipeline (toggled cleanly by graphicsQuality preset)
+  // Stylized post-processing pipeline & cached PMREM environment (toggled by graphicsQuality)
   private composer: EffectComposer | null = null;
   private renderPass: RenderPass | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private graphicsQuality: GraphicsQuality = 'medium';
 
   private rafId: number | null = null;
@@ -79,7 +81,11 @@ export class GameEngine {
     const preset = getGraphicsPreset(quality);
 
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.maxPixelRatio));
+    const shadowsChanged = this.renderer.shadowMap.enabled !== preset.shadowsEnabled;
     this.renderer.shadowMap.enabled = preset.shadowsEnabled;
+    if (shadowsChanged) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     this.renderer.toneMappingExposure = preset.toneMappingExposure;
 
     if (this.bloomPass) {
@@ -89,8 +95,34 @@ export class GameEngine {
     }
 
     if (this.activeScene) {
+      this.applySceneEnvironment();
       this.rebuildPostProcessing();
     }
+  }
+
+  private getOrCreateEnvironmentTexture(): THREE.Texture {
+    if (!this.envRenderTarget) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      pmrem.compileEquirectangularShader();
+      const roomEnv = new RoomEnvironment();
+      this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+      roomEnv.dispose();
+      pmrem.dispose();
+    }
+    return this.envRenderTarget.texture;
+  }
+
+  private applySceneEnvironment(): void {
+    if (!this.activeScene) return;
+    const preset = getGraphicsPreset(this.graphicsQuality);
+    if (preset.environmentEnabled) {
+      this.activeScene.scene.environment = this.getOrCreateEnvironmentTexture();
+      this.activeScene.scene.environmentIntensity = preset.environmentIntensity;
+    } else {
+      this.activeScene.scene.environment = null;
+      this.activeScene.scene.environmentIntensity = 0;
+    }
+    this.activeScene.onGraphicsQualityChanged?.(this.graphicsQuality);
   }
 
   private rebuildPostProcessing(): void {
@@ -161,8 +193,10 @@ export class GameEngine {
     const height = this.container.clientHeight || window.innerHeight;
     nextScene.onResize(width, height);
     this.activeScene = nextScene;
+    this.applySceneEnvironment();
     this.rebuildPostProcessing();
     useGameStore.getState().setActiveScene(nextScene.id);
+    this.syncPointerLockPolicy();
   }
 
   setDebugListener(listener: DebugStatsListener | null): void {
@@ -183,6 +217,27 @@ export class GameEngine {
     this.rafId = requestAnimationFrame(this.tick);
   }
 
+  private syncPointerLockPolicy(): void {
+    const store = useGameStore.getState();
+    const sceneId = this.activeScene?.id ?? null;
+    const isGameplayScene =
+      sceneId === 'city' ||
+      sceneId === 'penthouse' ||
+      sceneId === 'interior' ||
+      sceneId === 'sandbox';
+
+    const allowed =
+      isGameplayScene &&
+      !store.isPaused &&
+      !store.buildModeActive &&
+      !store.venueModalOpen &&
+      !store.inventoryModalOpen &&
+      !store.contactsModalOpen &&
+      store.activeDialogueNpcId === null;
+
+    this.input.setPointerLockAllowed(allowed);
+  }
+
   private readonly tick = (timestamp: number): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.tick);
@@ -191,11 +246,13 @@ export class GameEngine {
     this.lastTimestamp = timestamp;
     const dt = Math.min(Math.max(rawDt, 0), MAX_FRAME_DELTA);
 
+    this.syncPointerLockPolicy();
     const inputState = this.input.poll();
     const store = useGameStore.getState();
 
     if (inputState.pausePressed) {
       store.togglePaused();
+      this.syncPointerLockPolicy();
     }
     if (inputState.debugPressed) {
       store.toggleDebugOverlay();
@@ -282,6 +339,8 @@ export class GameEngine {
     this.input.detach();
     this.composer?.dispose();
     this.composer = null;
+    this.envRenderTarget?.dispose();
+    this.envRenderTarget = null;
     this.activeScene?.dispose();
     this.activeScene = null;
     this.physics?.dispose();

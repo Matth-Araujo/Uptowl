@@ -185,6 +185,7 @@ export class VehicleController {
     this.rig.root.position.copy(this.worldPos);
     this.rig.root.quaternion.copy(this.worldQuat);
     this.rig.updateVisuals(this.currentSteer, this.wheelSpinAngle, this.braking, nightLightsFactor);
+    this.rig.updateContactShadow(this.worldPos.y, 0);
   }
 
   resetUpright(): void {

@@ -11,8 +11,22 @@ describe('Phase 6 polish: graphics presets & AudioManager safety', () => {
     expect(Object.keys(GRAPHICS_PRESETS)).toEqual(['low', 'medium', 'high']);
     expect(low.bloomEnabled).toBe(false);
     expect(low.shadowsEnabled).toBe(false);
+    expect(low.environmentEnabled).toBe(false);
+    expect(low.environmentIntensity).toBe(0);
+    expect(low.skydomeEnabled).toBe(true);
+    expect(low.skydomeClouds).toBe(false);
+    expect(low.contactShadowsEnabled).toBe(true);
+
     expect(med.bloomEnabled).toBe(true);
+    expect(med.environmentEnabled).toBe(true);
+    expect(med.skydomeClouds).toBe(true);
+    expect(med.environmentIntensity).toBeGreaterThan(0);
+
     expect(high.bloomEnabled).toBe(true);
+    expect(high.environmentEnabled).toBe(true);
+    expect(high.skydomeClouds).toBe(true);
+    expect(high.environmentIntensity).toBeGreaterThan(med.environmentIntensity);
+
     expect(low.maxPixelRatio).toBeLessThan(med.maxPixelRatio);
     expect(med.maxPixelRatio).toBeLessThan(high.maxPixelRatio);
     expect(high.bloomStrength).toBeGreaterThan(med.bloomStrength);

@@ -2,6 +2,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import type { InputState } from '@/engine/InputManager';
 import type { PhysicsWorld } from '@/engine/PhysicsWorld';
+import { expDamp, expDampAngle } from '@/simulation/cameraMath';
 
 const CAPSULE_RADIUS = 0.28;
 const CAPSULE_HALF_HEIGHT = 0.56;
@@ -11,6 +12,8 @@ const GRAVITY = -18.5;
 const WALK_SPEED = 3.9;
 const SPRINT_SPEED = 6.8;
 const JUMP_SPEED = 6.2;
+const COYOTE_TIME = 0.12;
+const JUMP_BUFFER_TIME = 0.1;
 
 /**
  * Reusable third-person character controller backed by Rapier's KinematicCharacterController.
@@ -24,8 +27,12 @@ export class CharacterController {
   private readonly controller: RAPIER.KinematicCharacterController;
 
   private readonly feetPosition = new THREE.Vector3();
+  private velX = 0;
+  private velZ = 0;
   private verticalVelocity = 0;
   private grounded = false;
+  private coyoteTimer = 0;
+  private jumpBufferTimer = 0;
   private facingYaw = Math.PI;
   private speedNormalized = 0;
 
@@ -55,8 +62,8 @@ export class CharacterController {
 
   fixedUpdate(fixedDt: number, input: Readonly<InputState>, cameraYaw: number): void {
     const moveMag = Math.hypot(input.moveX, input.moveZ);
-    let dx = 0;
-    let dz = 0;
+    let targetVelX = 0;
+    let targetVelZ = 0;
 
     if (moveMag > 0.01) {
       const speed = input.sprint ? SPRINT_SPEED : WALK_SPEED;
@@ -73,32 +80,50 @@ export class CharacterController {
         const nx = dirX / dirLen;
         const nz = dirZ / dirLen;
         const clampedMag = Math.min(1, moveMag);
-        dx = nx * speed * clampedMag * fixedDt;
-        dz = nz * speed * clampedMag * fixedDt;
+        targetVelX = nx * speed * clampedMag;
+        targetVelZ = nz * speed * clampedMag;
 
-        // Smoothly rotate facing direction
+        // Smoothly rotate facing direction with exponential damping
         const targetYaw = Math.atan2(nx, nz);
-        let diff = targetYaw - this.facingYaw;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        this.facingYaw += diff * Math.min(1, fixedDt * 14);
-        this.speedNormalized = input.sprint ? clampedMag : clampedMag * 0.62;
+        this.facingYaw = expDampAngle(this.facingYaw, targetYaw, 14, fixedDt);
       }
-    } else {
-      this.speedNormalized = 0;
     }
 
-    if (this.grounded && input.jumpPressed) {
+    // Smooth horizontal acceleration & deceleration (weightier feel)
+    const hasInput = moveMag > 0.01;
+    const accelLambda = this.grounded ? (hasInput ? 13 : 16) : hasInput ? 5 : 2.5;
+    this.velX = expDamp(this.velX, targetVelX, accelLambda, fixedDt);
+    this.velZ = expDamp(this.velZ, targetVelZ, accelLambda, fixedDt);
+
+    const horizSpeed = Math.hypot(this.velX, this.velZ);
+    this.speedNormalized = horizSpeed > 0.06 ? Math.min(1, horizSpeed / SPRINT_SPEED) : 0;
+
+    // Coyote time + jump buffering for crisp, responsive jumps
+    if (this.grounded) {
+      this.coyoteTimer = COYOTE_TIME;
+    } else {
+      this.coyoteTimer = Math.max(0, this.coyoteTimer - fixedDt);
+    }
+
+    if (input.jumpPressed) {
+      this.jumpBufferTimer = JUMP_BUFFER_TIME;
+    } else {
+      this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - fixedDt);
+    }
+
+    if (this.coyoteTimer > 0 && this.jumpBufferTimer > 0) {
       this.verticalVelocity = JUMP_SPEED;
       this.grounded = false;
+      this.coyoteTimer = 0;
+      this.jumpBufferTimer = 0;
     } else {
       this.verticalVelocity = Math.max(-25, this.verticalVelocity + GRAVITY * fixedDt);
     }
 
     const desiredTranslation = {
-      x: dx,
+      x: this.velX * fixedDt,
       y: this.verticalVelocity * fixedDt,
-      z: dz,
+      z: this.velZ * fixedDt,
     };
 
     this.controller.computeColliderMovement(this.collider, desiredTranslation);
@@ -119,7 +144,12 @@ export class CharacterController {
   }
 
   teleport(x: number, y: number, z: number): void {
+    this.velX = 0;
+    this.velZ = 0;
     this.verticalVelocity = 0;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.speedNormalized = 0;
     this.body.setTranslation({ x, y: y + CENTER_Y_OFFSET, z }, true);
     this.body.setNextKinematicTranslation({ x, y: y + CENTER_Y_OFFSET, z });
     this.feetPosition.set(x, y, z);

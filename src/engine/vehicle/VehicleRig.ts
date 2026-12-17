@@ -5,6 +5,7 @@ import {
   VEHICLE_WHEELS,
   type VehicleModelSpec,
 } from '@/data/vehicles';
+import { createContactShadowMesh } from '@/engine/world/ContactShadow';
 import { sanitizeLicensePlate } from '@/simulation/vehicleTuning';
 import type { OwnedVehicle } from '@/types/game';
 
@@ -18,6 +19,8 @@ export class VehicleRig {
   public readonly chassisGroup = new THREE.Group();
 
   private readonly spoilerContainer = new THREE.Group();
+  private readonly contactShadowGroup = new THREE.Group();
+  private readonly contactShadowMaterials: THREE.MeshBasicMaterial[] = [];
   private readonly wheelSteerPivots: THREE.Group[] = [];
   private readonly wheelSpinMeshes: THREE.Group[] = [];
 
@@ -45,6 +48,7 @@ export class VehicleRig {
   constructor(config: OwnedVehicle) {
     this.root.name = 'VehicleRigRoot';
     this.root.add(this.chassisGroup);
+    this.root.add(this.contactShadowGroup);
 
     this.model = getVehicleModel(config.modelId) ?? getVehicleModel('sedan_solaria')!;
 
@@ -193,6 +197,11 @@ export class VehicleRig {
 
   private rebuildChassis(): void {
     this.clearGroupGeometries(this.chassisGroup);
+    this.clearGroupGeometries(this.contactShadowGroup);
+    for (const mat of this.contactShadowMaterials) {
+      mat.dispose();
+    }
+    this.contactShadowMaterials.length = 0;
     this.wheelSteerPivots.length = 0;
     this.wheelSpinMeshes.length = 0;
     this.neonStrips.length = 0;
@@ -340,6 +349,19 @@ export class VehicleRig {
       this.wheelSteerPivots.push(pivot);
       this.wheelSpinMeshes.push(spinGroup);
     }
+
+    // Soft underbody + 4 subtle wheel contact shadows (shared radial texture)
+    const bodyShadow = createContactShadowMesh(w * 1.24, l * 1.16, 0.58);
+    bodyShadow.position.set(0, 0.014, 0);
+    this.contactShadowGroup.add(bodyShadow);
+    this.contactShadowMaterials.push(bodyShadow.material as THREE.MeshBasicMaterial);
+
+    for (const [wx, wz] of wheelCoords) {
+      const wheelShadow = createContactShadowMesh(0.56, wheelRadius * 2.1, 0.42);
+      wheelShadow.position.set(wx, 0.016, wz);
+      this.contactShadowGroup.add(wheelShadow);
+      this.contactShadowMaterials.push(wheelShadow.material as THREE.MeshBasicMaterial);
+    }
   }
 
   private rebuildSpoiler(spoilerId: string | null): void {
@@ -432,9 +454,28 @@ export class VehicleRig {
     this.taillightMat.emissiveIntensity = braking ? 2.8 : 0.45 + nightLightsFactor * 1.1;
   }
 
+  /**
+   * Aligns the vehicle contact shadow decal with the road surface when chassis elevation changes.
+   */
+  updateContactShadow(chassisWorldY: number, groundY: number = 0): void {
+    const height = chassisWorldY - groundY;
+    this.contactShadowGroup.position.y = THREE.MathUtils.clamp(-height, -0.75, 0.05);
+    const fade = THREE.MathUtils.clamp(1 - Math.max(0, height - 0.35) * 0.65, 0.08, 1);
+    for (let i = 0; i < this.contactShadowMaterials.length; i++) {
+      const mat = this.contactShadowMaterials[i]!;
+      if (!mat.map) continue;
+      mat.opacity = (i === 0 ? 0.58 : 0.42) * fade;
+    }
+  }
+
   dispose(): void {
     this.clearGroupGeometries(this.spoilerContainer);
     this.clearGroupGeometries(this.chassisGroup);
+    this.clearGroupGeometries(this.contactShadowGroup);
+    for (const mat of this.contactShadowMaterials) {
+      mat.dispose();
+    }
+    this.contactShadowMaterials.length = 0;
     this.paintMat.dispose();
     this.trimMat.dispose();
     this.glassMat.dispose();

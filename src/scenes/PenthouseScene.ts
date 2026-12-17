@@ -12,6 +12,7 @@ import {
 } from '@/engine/procedural/furnitureAssets';
 import type { SceneContext, SceneController } from '@/engine/SceneController';
 import { ThirdPersonCamera } from '@/engine/ThirdPersonCamera';
+import { Skydome } from '@/engine/world/Skydome';
 import {
   PENTHOUSE_CELL_SIZE,
   PENTHOUSE_GRID_DEPTH,
@@ -24,6 +25,7 @@ import {
   worldToGridOrigin,
 } from '@/simulation/buildingGrid';
 import { getSunElevation } from '@/simulation/clock';
+import { getGraphicsPreset, type GraphicsQuality } from '@/simulation/graphicsSettings';
 import { useGameStore } from '@/store/useGameStore';
 import type { CharacterAppearance, PlacedFurniture } from '@/types/game';
 
@@ -59,6 +61,7 @@ export class PenthouseScene implements SceneController {
 
   private sunLight: THREE.DirectionalLight | null = null;
   private hemiLight: THREE.HemisphereLight | null = null;
+  private skydome: Skydome | null = null;
   private readonly interiorLights: THREE.PointLight[] = [];
 
   private readonly ceilingGroup = new THREE.Group();
@@ -97,11 +100,12 @@ export class PenthouseScene implements SceneController {
   });
   private readonly selectionOutline: THREE.Mesh;
 
-  // Sky color interpolation scratch objects
+  // Sky & sun color interpolation scratch objects
   private readonly skyColor = new THREE.Color('#60a5fa');
   private readonly nightSky = new THREE.Color('#091024');
   private readonly dawnSky = new THREE.Color('#fb923c');
   private readonly daySky = new THREE.Color('#60a5fa');
+  private readonly sunTintScratch = new THREE.Color('#fb923c');
 
   private furnitureSyncInFlight = false;
   private pendingFurnitureList: PlacedFurniture[] | null = null;
@@ -130,6 +134,11 @@ export class PenthouseScene implements SceneController {
 
     this.scene.background = this.skyColor.clone();
     this.scene.fog = new THREE.FogExp2('#60a5fa', 0.0032);
+
+    // Sun positioned on -Z hemisphere so sunset glows through the panoramic balcony windows
+    this.skydome = new Skydome(420, -1);
+    this.onGraphicsQualityChanged(useGameStore.getState().graphicsQuality);
+    this.scene.add(this.skydome.mesh);
 
     this.setupLighting();
     this.buildPenthouseStructure(ctx.physics);
@@ -593,6 +602,12 @@ export class PenthouseScene implements SceneController {
     });
   }
 
+  onGraphicsQualityChanged(quality: GraphicsQuality): void {
+    const preset = getGraphicsPreset(quality);
+    this.skydome?.setVisible(preset.skydomeEnabled);
+    this.skydome?.setCloudsEnabled(preset.skydomeClouds);
+  }
+
   handleAction(action: string, payload?: unknown): void {
     if (action === 'set_appearance' && payload && this.playerRig) {
       this.playerRig.applyAppearance(payload as CharacterAppearance);
@@ -638,7 +653,7 @@ export class PenthouseScene implements SceneController {
       this.updateLiveMode(dt, input);
     }
 
-    this.updateDayNightLighting(minuteOfDay);
+    this.updateDayNightLighting(minuteOfDay, dt);
   }
 
   private updateLiveMode(dt: number, input: Readonly<InputState>): void {
@@ -652,6 +667,7 @@ export class PenthouseScene implements SceneController {
       this.playerRig.root.position.copy(feetPos);
       this.playerRig.root.rotation.y = this.charController.getYaw();
       this.playerRig.updateAnimation(dt, this.charController.getSpeedNormalized());
+      this.playerRig.updateContactShadow(feetPos.y);
 
       this.thirdPersonCam.update(dt, input, feetPos, this.charController.getCollider());
 
@@ -862,13 +878,20 @@ export class PenthouseScene implements SceneController {
     }
   }
 
-  private updateDayNightLighting(minuteOfDay: number): void {
+  private updateDayNightLighting(minuteOfDay: number, dt: number): void {
+    const weather = useGameStore.getState().weather;
     const elevation = getSunElevation(minuteOfDay);
     const dayFactor = THREE.MathUtils.clamp((elevation + 0.15) / 0.85, 0, 1);
-    const sunsetFactor = THREE.MathUtils.clamp(1 - Math.abs(elevation - 0.08) * 3.4, 0, 1);
+    const naturalSunset = THREE.MathUtils.clamp(1 - Math.abs(elevation - 0.08) * 3.4, 0, 1);
+    const sunsetFactor = weather === 'sunset' ? Math.max(0.75, naturalSunset) : naturalSunset;
 
     this.skyColor.copy(this.nightSky).lerp(this.daySky, dayFactor);
     this.skyColor.lerp(this.dawnSky, sunsetFactor * 0.6);
+
+    if (this.skydome) {
+      const palette = this.skydome.update(minuteOfDay, weather, this.camera.position, dt);
+      this.skyColor.set(palette.horizonHex);
+    }
 
     this.scene.background = this.skyColor;
     if (this.scene.fog instanceof THREE.FogExp2) {
@@ -883,7 +906,7 @@ export class PenthouseScene implements SceneController {
         -28,
       );
       this.sunLight.intensity = 0.2 + dayFactor * 2.25;
-      this.sunLight.color.set('#fff7ed').lerp(new THREE.Color('#fb923c'), sunsetFactor * 0.75);
+      this.sunLight.color.set('#fff7ed').lerp(this.sunTintScratch, sunsetFactor * 0.75);
     }
 
     if (this.hemiLight) {
@@ -908,6 +931,8 @@ export class PenthouseScene implements SceneController {
     this.playerRig = null;
     this.charController?.dispose();
     this.charController = null;
+    this.skydome?.dispose();
+    this.skydome = null;
 
     if (this.physics) {
       for (const rec of this.spawnedFurniture.values()) {

@@ -13,6 +13,13 @@
 - [x] **Fase 5B — 16 NPCs Restantes (total 20 NPCs românticos)** (Concluída)
 - [x] **Fase 6 — Polimento Final (Áudio, Iluminação, Pós-processamento, Otimização)** (Concluída)
 
+### Evolução V2 (Qualidade Visual, Personagens & Física)
+- [x] **Passo 0 — Auditoria da Engine** (Concluído)
+- [x] **Etapa 1 — Iluminação e Câmera** (Concluída)
+- [ ] **Etapa 2 — Prova de Conceito de Personagem `.glb` (1 personagem)**
+- [ ] **Etapa 3 — Física do Carro e Trânsito com Colisão Próxima**
+- [ ] **Etapa 4 — Escala de NPCs, Minimapa, Modo Foto, Visita à Cobertura e Necessidades**
+
 ---
 
 ## Estrutura de Pastas Final
@@ -33,13 +40,13 @@
 │   ├── data/
 │   │   ├── assetManifest.ts, avatarOptions.ts, furniture.ts, items.ts, locations.ts, shops.ts, vehicles.ts
 │   │   └── npcs/       (index.ts + 20 arquivos individuais: 10 homens + 10 mulheres)
-│   ├── simulation/     (appearance, buildingGrid, cityWorld, clock, economy, graphicsSettings, needs, npcScheduler, relationship, vehicleTuning, venues, weather)
+│   ├── simulation/     (appearance, buildingGrid, cameraMath, cityWorld, clock, economy, graphicsSettings, needs, npcScheduler, relationship, vehicleTuning, venues, weather)
 │   ├── persistence/    (db.ts, saveSchema.ts, migrations.ts, saveService.ts, characterService.ts)
 │   ├── store/          (useGameStore.ts)
-│   ├── engine/         (Engine, InputManager, PhysicsWorld, AssetManager, AudioManager, CharacterController, ThirdPersonCamera, VehicleController, avatar/, vehicle/, procedural/, world/)
+│   ├── engine/         (Engine, InputManager, PhysicsWorld, AssetManager, AudioManager, CharacterController, ThirdPersonCamera, VehicleController, avatar/, vehicle/, procedural/, world/[..., Skydome, ContactShadow])
 │   ├── scenes/         (CharacterCreatorScene, PenthouseScene, CityScene, InteriorScene, GarageScene, SandboxScene)
 │   └── ui/             (creator/, build/, hud/, menus/, shops/, garage/, social/)
-└── tests/              (13 suítes Vitest cobrindo toda a lógica pura e persistência IndexedDB)
+└── tests/              (14 suítes Vitest cobrindo toda a lógica pura e persistência IndexedDB)
 ```
 
 ---
@@ -56,6 +63,11 @@
   - **Áudio (`AudioManager.ts`):** Howler.js pronto para `.mp3/.ogg` + sintetizador WebAudio procedural imediato para SFX de UI, compras, modo construção, romance, missões, ignição, motor dinâmico reativo à velocidade e chuva ambiente.
   - **Pós-Processamento Estilizado (`Engine.ts` + `graphicsSettings.ts`):** `EffectComposer` + `UnrealBloomPass` sutil + `OutputPass`, com 3 perfis gráficos trocáveis ao vivo no Menu de Pausa (`60 FPS` sem bloom / `Médio` equilibrado / `Alto` cinematográfico) + slider de volume master.
   - **Otimização de Bundle (`vite.config.ts`):** `manualChunks` separando `three`, `rapier`, `vendor` e `npcs` para carregamento e cache otimizados.
+- **V2 — Etapa 1 (Iluminação e Câmera):**
+  - **HDRI com PMREM (`Engine.ts` + `graphicsSettings.ts`):** Ambiente `RoomEnvironment` pré-filtrado em cache via `PMREMGenerator` aplicado em `scene.environment` (`low`: desligado / `medium`: `0.38` / `high`: `0.52`), com `ACESFilmicToneMapping` calibrado, `shadowMap.needsUpdate` ao alternar qualidade e liberação limpa no `dispose()`.
+  - **Skydome Procedural (`Skydome.ts` + `cameraMath.ts`):** Esfera em 1 draw call com gradiente atmosférico (zênite/horizonte/chão), disco/halo do sol e lua, estrelas cintilantes à noite e nuvens procedurais suaves (desligadas automaticamente no perfil `low`). Integrado em `CityScene` e `PenthouseScene` (sol alinhado às janelas panorâmicas `-Z`), com névoa combinando com a cor do horizonte.
+  - **Sombras de Contato (`ContactShadow.ts`, `CharacterRig.ts`, `VehicleRig.ts`):** Decal radial suave compartilhando 1 única `CanvasTexture` `128×128` (com geometria/material próprios por rig para evitar double-dispose em trocas de cena) sob os pés de personagem/NPCs (com ajuste de altura/fade ao pular) e sob chassi + 4 rodas do carro (alinhada ao asfalto no `VehicleController`).
+  - **Pointer Lock estilo GTA & Inércia (`InputManager.ts`, `Engine.ts`, `ThirdPersonCamera.ts`, `CharacterController.ts`, `CityScene.ts`):** Clique no canvas trava o cursor em cenas jogáveis (`ESC` solta sem abrir o Menu de Pausa na mesma tecla; destrava automaticamente ao abrir Pausa, Modo Decoração, diálogos, modais, Criador ou Garagem; mantém arrastar mouse como fallback). Amortecimento exponencial independente de FPS (`expDamp` / `expDampAngle`) na câmera 3ª pessoa, câmera chase do carro (com cooldown de `1.25s` após olhar manualmente) e aceleração/desaceleração + *coyote time* + *jump buffer* no personagem. FOV dinâmico suave (`58° → 72°` dirigindo, `58° → 61°` correndo).
 
 ---
 
@@ -66,6 +78,8 @@
 | `furniture.*` (26 itens) | Procedural (in-engine) | MIT | Registrados em `ASSET_MANIFEST` (prontos para `.glb` Kenney/Quaternius CC0) |
 | `vehicle.*` (6 modelos) | Procedural (in-engine) | MIT | Registrados em `ASSET_MANIFEST` (prontos para `.glb` Kenney/Quaternius CC0) |
 | Cidade, interiores, trânsito e pedestres | Procedural / InstancedMesh | MIT | Arquitetura pronta para troca por `.glb` CC0 |
+| Ambiente IBL (`RoomEnvironment`) & Skydome GLSL | Three.js / Procedural (in-engine) | MIT | Gerado em tempo de execução via `PMREMGenerator` e shader GLSL |
+| Textura de sombra de contato | Procedural (`CanvasTexture` 128×128) | MIT | Compartilhada entre avatares e veículos |
 | Áudio SFX / Motor / Chuva | WebAudio Procedural + Howler.js | MIT | Pronto para troca por arquivos `.mp3/.ogg` em `public/assets/audio/` |
 
 ---

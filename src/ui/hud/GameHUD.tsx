@@ -82,6 +82,15 @@ export function GameHUD({
   const setToast = useGameStore((s) => s.setToast);
 
   const [gpsOpen, setGpsOpen] = useState(false);
+  const [pointerLocked, setPointerLocked] = useState(false);
+
+  useEffect(() => {
+    const onLockChange = () => {
+      setPointerLocked(Boolean(document.pointerLockElement));
+    };
+    document.addEventListener('pointerlockchange', onLockChange);
+    return () => document.removeEventListener('pointerlockchange', onLockChange);
+  }, []);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -211,8 +220,10 @@ export function GameHUD({
                 {isCity || isInterior ? currentDistrictLabel : 'Cobertura Panorâmica'}
               </span>
               <span>
-                · <span className="text-white">{playerName}</span> · WASD andar · Shift correr ·
-                Arraste mouse câmera
+                · <span className="text-white">{playerName}</span> · WASD andar · Shift correr ·{' '}
+                {pointerLocked
+                  ? 'ESC soltar câmera'
+                  : 'Clique na tela para câmera livre (ESC solta)'}
               </span>
             </div>
           </div>

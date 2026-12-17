@@ -2,6 +2,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import type { InputState } from '@/engine/InputManager';
 import type { PhysicsWorld } from '@/engine/PhysicsWorld';
+import { expDamp } from '@/simulation/cameraMath';
 
 export interface ThirdPersonCameraOptions {
   minDistance?: number;
@@ -25,6 +26,8 @@ export class ThirdPersonCamera {
 
   private yaw = 0;
   private pitch = 0.28;
+  private targetYaw = 0;
+  private targetPitch = 0.28;
   private desiredDistance: number;
   private currentDistance: number;
   private readonly smoothPivot = new THREE.Vector3();
@@ -50,8 +53,11 @@ export class ThirdPersonCamera {
   }
 
   setAngles(yaw: number, pitch: number): void {
+    const clampedPitch = THREE.MathUtils.clamp(pitch, -0.15, 1.15);
     this.yaw = yaw;
-    this.pitch = THREE.MathUtils.clamp(pitch, -0.15, 1.15);
+    this.pitch = clampedPitch;
+    this.targetYaw = yaw;
+    this.targetPitch = clampedPitch;
   }
 
   update(
@@ -60,8 +66,17 @@ export class ThirdPersonCamera {
     targetFeetPosition: THREE.Vector3,
     excludeCollider?: RAPIER.Collider,
   ): void {
-    this.yaw -= input.lookX * 0.0065;
-    this.pitch = THREE.MathUtils.clamp(this.pitch + input.lookY * 0.0052, -0.12, 1.12);
+    const yawSens = input.isPointerLocked ? 0.0028 : 0.0062;
+    const pitchSens = input.isPointerLocked ? 0.0023 : 0.005;
+
+    this.targetYaw -= input.lookX * yawSens;
+    this.targetPitch = THREE.MathUtils.clamp(this.targetPitch + input.lookY * pitchSens, -0.12, 1.12);
+
+    if (dt > 0) {
+      this.yaw = expDamp(this.yaw, this.targetYaw, 18, dt);
+      this.pitch = expDamp(this.pitch, this.targetPitch, 18, dt);
+    }
+
     this.desiredDistance = THREE.MathUtils.clamp(
       this.desiredDistance + input.zoomDelta * 0.45,
       this.minDistance,
@@ -75,11 +90,10 @@ export class ThirdPersonCamera {
     if (!this.initialized) {
       this.smoothPivot.set(targetPivotX, targetPivotY, targetPivotZ);
       this.initialized = true;
-    } else {
-      const followAlpha = dt > 0 ? Math.min(1, dt * 14) : 1;
-      this.smoothPivot.x = THREE.MathUtils.lerp(this.smoothPivot.x, targetPivotX, followAlpha);
-      this.smoothPivot.y = THREE.MathUtils.lerp(this.smoothPivot.y, targetPivotY, followAlpha);
-      this.smoothPivot.z = THREE.MathUtils.lerp(this.smoothPivot.z, targetPivotZ, followAlpha);
+    } else if (dt > 0) {
+      this.smoothPivot.x = expDamp(this.smoothPivot.x, targetPivotX, 14, dt);
+      this.smoothPivot.y = expDamp(this.smoothPivot.y, targetPivotY, 14, dt);
+      this.smoothPivot.z = expDamp(this.smoothPivot.z, targetPivotZ, 14, dt);
     }
 
     // Compute unit ray direction from character pivot toward ideal camera location
@@ -111,18 +125,11 @@ export class ThirdPersonCamera {
     }
 
     // Retract rapidly when hitting a wall, extend smoothly when space opens up
-    if (allowedDistance < this.currentDistance) {
-      this.currentDistance = THREE.MathUtils.lerp(
-        this.currentDistance,
-        allowedDistance,
-        dt > 0 ? Math.min(1, dt * 24) : 1,
-      );
+    if (dt > 0) {
+      const distLambda = allowedDistance < this.currentDistance ? 26 : 8;
+      this.currentDistance = expDamp(this.currentDistance, allowedDistance, distLambda, dt);
     } else {
-      this.currentDistance = THREE.MathUtils.lerp(
-        this.currentDistance,
-        allowedDistance,
-        dt > 0 ? Math.min(1, dt * 8) : 1,
-      );
+      this.currentDistance = allowedDistance;
     }
 
     this.camera.position.set(

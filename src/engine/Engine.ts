@@ -74,6 +74,7 @@ export class GameEngine {
     container.appendChild(this.renderer.domElement);
 
     this.applyGraphicsQuality(useGameStore.getState().graphicsQuality);
+    this.assets.configureRenderer(this.renderer);
     this.input.attach(this.renderer.domElement);
     window.addEventListener('resize', this.handleResize);
   }

@@ -666,7 +666,11 @@ export class PenthouseScene implements SceneController {
       const feetPos = this.charController.getFeetPosition();
       this.playerRig.root.position.copy(feetPos);
       this.playerRig.root.rotation.y = this.charController.getYaw();
-      this.playerRig.updateAnimation(dt, this.charController.getSpeedNormalized());
+      this.playerRig.updateAnimation(
+        dt,
+        this.charController.getSpeedNormalized(),
+        this.charController.isGrounded(),
+      );
       this.playerRig.updateContactShadow(feetPos.y);
 
       this.thirdPersonCam.update(dt, input, feetPos, this.charController.getCollider());

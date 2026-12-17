@@ -1,14 +1,17 @@
 import { FURNITURE_CATALOG } from '@/data/furniture';
 import { VEHICLE_MODELS } from '@/data/vehicles';
+import type { AvatarGlbProfile } from '@/simulation/avatarAnimation';
 
 export interface AssetManifestEntry {
   id: string;
   /** Relative path under /public when a real GLB is supplied; null uses procedural fallback */
   glbUrl: string | null;
   category: 'avatar' | 'furniture' | 'vehicle' | 'city' | 'prop';
-  source: 'procedural' | 'kenney' | 'quaternius' | 'mixamo' | 'polyhaven' | 'custom';
+  source: 'procedural' | 'kenney' | 'quaternius' | 'makehuman' | 'mixamo' | 'polyhaven' | 'custom';
   license: string;
   notes?: string;
+  /** Optional mapping profile when loading a rigged humanoid avatar .glb */
+  avatarProfile?: AvatarGlbProfile;
 }
 
 const furnitureManifestEntries: Record<string, AssetManifestEntry> = Object.fromEntries(
@@ -65,11 +68,36 @@ export const ASSET_MANIFEST: Record<string, AssetManifestEntry> = {
   },
   'avatar.base_female': {
     id: 'avatar.base_female',
-    glbUrl: null,
+    glbUrl: '/assets/avatars/poc_avatar.glb',
     category: 'avatar',
-    source: 'procedural',
-    license: 'MIT (generated in-engine)',
-    notes: 'Morph-target-ready female base rig. Supply a rigged .glb with matching morphTargetDictionary to swap seamlessly.',
+    source: 'quaternius',
+    license: 'CC0 1.0 Universal (see public/assets/avatars/LICENSE-QUATERNIUS.txt)',
+    notes:
+      'Stage 2 PoC (NOT final art). Quaternius Universal Base Characters (Superhero_Female) compressed with Meshopt + 2 synthetic morph targets (weight, muscle) + shared UAL1 Idle/Walk/Run/Jump clips.',
+    avatarProfile: {
+      scale: 1,
+      yOffset: 0.008,
+      animationGlbUrl: '/assets/avatars/poc_animations.glb',
+      hairGlbUrl: '/assets/avatars/poc_hair.glb',
+      hairAttachMode: 'bind_pose',
+      skinMaterialPatterns: ['superhero_female', 'superhero_male'],
+      hairMaterialPatterns: ['mi_hair'],
+      topMaterialPatterns: ['mat_outfit_top'],
+      bottomMaterialPatterns: ['mat_outfit_bottom'],
+      shoesMaterialPatterns: ['mat_outfit_shoes'],
+      headBoneNames: ['Head', 'head'],
+      spineBoneNames: ['spine_02', 'spine_03', 'spine_01'],
+      clipOverrides: {
+        idle: 'Idle_Loop',
+        walk: 'Walk_Loop',
+        run: 'Sprint_Loop',
+        jump: 'Jump_Loop',
+      },
+      morphAliases: {
+        weight: ['weight'],
+        muscle: ['muscle'],
+      },
+    },
   },
   'avatar.base_male': {
     id: 'avatar.base_male',
@@ -77,6 +105,6 @@ export const ASSET_MANIFEST: Record<string, AssetManifestEntry> = {
     category: 'avatar',
     source: 'procedural',
     license: 'MIT (generated in-engine)',
-    notes: 'Morph-target-ready male base rig. Supply a rigged .glb with matching morphTargetDictionary to swap seamlessly.',
+    notes: 'Kept procedural during Stage 2 PoC (only 1 character replaced). Swap glbUrl when scaling in Stage 4.',
   },
 };

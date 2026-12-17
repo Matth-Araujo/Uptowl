@@ -377,6 +377,7 @@ export class InteriorScene implements SceneController {
       this.playerRig.updateAnimation(
         dt,
         store.venueModalOpen ? 0 : this.charController.getSpeedNormalized(),
+        this.charController.isGrounded(),
       );
       this.thirdPersonCam.update(dt, input, feet, this.charController.getCollider());
 

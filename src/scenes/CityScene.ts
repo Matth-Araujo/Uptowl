@@ -416,7 +416,7 @@ export class CityScene implements SceneController {
       const speedNorm = this.charController.getSpeedNormalized();
       this.playerRig.root.position.copy(feet);
       this.playerRig.root.rotation.y = this.charController.getYaw();
-      this.playerRig.updateAnimation(dt, speedNorm);
+      this.playerRig.updateAnimation(dt, speedNorm, this.charController.isGrounded());
       this.playerRig.updateContactShadow(feet.y);
       this.thirdPersonCam.update(dt, input, feet, this.charController.getCollider());
       const targetFov = input.sprint && speedNorm > 0.65 ? SPRINT_CAMERA_FOV : BASE_CAMERA_FOV;

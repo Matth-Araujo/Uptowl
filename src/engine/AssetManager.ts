@@ -1,7 +1,11 @@
 import * as THREE from 'three';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { ASSET_MANIFEST } from '@/data/assetManifest';
+import type { AvatarGlbProfile } from '@/simulation/avatarAnimation';
 
 export type ProceduralFactory = () => THREE.Object3D;
 
@@ -9,18 +13,43 @@ export interface LoadedAssetResult {
   object: THREE.Object3D;
   animations: THREE.AnimationClip[];
   fromGlb: boolean;
+  avatarProfile?: AvatarGlbProfile;
 }
 
 /**
- * Central .glb loader with promise/template caching + procedural fallback.
- * Allows swapping placeholder geometry for Kenney/Quaternius/Mixamo .glb models
- * without changing any gameplay or scene logic.
+ * Central .glb loader with promise/template caching, Meshopt/Draco/KTX2 decoders,
+ * and automatic procedural fallback. Allows swapping placeholder geometry (e.g.
+ * Quaternius PoC -> MakeHuman/custom .glb) without changing gameplay or scene logic.
  */
 export class AssetManager {
   private readonly loader = new GLTFLoader();
+  private readonly dracoLoader = new DRACOLoader();
+  private readonly ktx2Loader = new KTX2Loader();
   private readonly gltfCache = new Map<string, Promise<GLTF>>();
   private readonly proceduralFactories = new Map<string, ProceduralFactory>();
   private readonly proceduralTemplates = new Map<string, THREE.Object3D>();
+  private ktx2Detected = false;
+
+  constructor() {
+    // Meshopt (preferred for skinned meshes + morph targets — bundled inline, no extra wasm fetch)
+    this.loader.setMeshoptDecoder(MeshoptDecoder);
+
+    // Draco & KTX2 decoders served locally from /public/decoders/ (no CDN dependency)
+    this.dracoLoader.setDecoderPath('/decoders/draco/');
+    this.loader.setDRACOLoader(this.dracoLoader);
+
+    this.ktx2Loader.setTranscoderPath('/decoders/basis/');
+    this.loader.setKTX2Loader(this.ktx2Loader);
+  }
+
+  /**
+   * Detects WebGL compressed texture support once a renderer is available.
+   */
+  configureRenderer(renderer: THREE.WebGLRenderer): void {
+    if (this.ktx2Detected) return;
+    this.ktx2Loader.detectSupport(renderer);
+    this.ktx2Detected = true;
+  }
 
   registerProcedural(assetId: string, factory: ProceduralFactory): void {
     this.proceduralFactories.set(assetId, factory);
@@ -37,6 +66,7 @@ export class AssetManager {
           object: cloned,
           animations: gltf.animations,
           fromGlb: true,
+          avatarProfile: manifestEntry.avatarProfile,
         };
       } catch (err) {
         console.warn(
@@ -54,11 +84,41 @@ export class AssetManager {
     };
   }
 
+  /**
+   * Loads and caches a standalone animation-clip .glb (shared across rigs).
+   */
+  async loadAnimations(url: string): Promise<THREE.AnimationClip[]> {
+    try {
+      const gltf = await this.loadGlbCached(url);
+      return gltf.animations;
+    } catch (err) {
+      console.warn(`[AssetManager] Failed to load animation library "${url}".`, err);
+      return [];
+    }
+  }
+
+  /**
+   * Loads and clones a standalone .glb directly by URL (e.g. modular hair/outfit attachment).
+   */
+  async loadGlbScene(url: string): Promise<THREE.Object3D | null> {
+    try {
+      const gltf = await this.loadGlbCached(url);
+      return this.cloneObjectSafely(gltf.scene);
+    } catch (err) {
+      console.warn(`[AssetManager] Failed to load GLB "${url}".`, err);
+      return null;
+    }
+  }
+
   private loadGlbCached(url: string): Promise<GLTF> {
     let promise = this.gltfCache.get(url);
     if (!promise) {
       promise = new Promise<GLTF>((resolve, reject) => {
-        this.loader.load(url, resolve, undefined, reject);
+        this.loader.load(url, resolve, undefined, (err) => {
+          // Evict failed entry so a retry can succeed once the file is placed
+          this.gltfCache.delete(url);
+          reject(err);
+        });
       });
       this.gltfCache.set(url, promise);
     }
@@ -97,6 +157,8 @@ export class AssetManager {
   }
 
   dispose(): void {
+    this.dracoLoader.dispose();
+    this.ktx2Loader.dispose();
     this.proceduralTemplates.forEach((obj) => {
       obj.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {

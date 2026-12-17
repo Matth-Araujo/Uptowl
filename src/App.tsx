@@ -13,6 +13,7 @@ import { GarageScene, type GarageCameraFocus } from '@/scenes/GarageScene';
 import { InteriorScene } from '@/scenes/InteriorScene';
 import { PenthouseScene } from '@/scenes/PenthouseScene';
 import { SandboxScene } from '@/scenes/SandboxScene';
+import type { AvatarLocomotionState } from '@/simulation/avatarAnimation';
 import { useGameStore } from '@/store/useGameStore';
 import type { EngineDebugStats, SceneId } from '@/types/game';
 import { BuildModeUI } from '@/ui/build/BuildModeUI';
@@ -176,6 +177,10 @@ export function App() {
     engineRef.current?.dispatchSceneAction('reset_rotation');
   };
 
+  const handlePreviewAnimation = (state: AvatarLocomotionState) => {
+    engineRef.current?.dispatchSceneAction('set_preview_anim', state);
+  };
+
   const handleConfirmCreator = async () => {
     const state = useGameStore.getState();
     try {
@@ -243,6 +248,7 @@ export function App() {
               onCameraFocus={handleCameraFocus}
               onAutoRotateChange={handleAutoRotateChange}
               onResetRotation={handleResetRotation}
+              onPreviewAnimation={handlePreviewAnimation}
               onConfirmAndPlay={() => void handleConfirmCreator()}
             />
           ) : activeScene === 'garage' ? (

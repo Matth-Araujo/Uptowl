@@ -40,6 +40,7 @@ import {
   sanitizeAppearance,
   switchAppearanceGender,
 } from '@/simulation/appearance';
+import type { AvatarLocomotionState } from '@/simulation/avatarAnimation';
 import { useGameStore } from '@/store/useGameStore';
 import type { CharacterAppearance, Gender } from '@/types/game';
 
@@ -49,6 +50,7 @@ interface CharacterCreatorUIProps {
   onCameraFocus: (focus: CreatorCameraFocus) => void;
   onAutoRotateChange: (enabled: boolean) => void;
   onResetRotation: () => void;
+  onPreviewAnimation: (state: AvatarLocomotionState) => void;
   onConfirmAndPlay: () => void;
 }
 
@@ -65,6 +67,7 @@ export function CharacterCreatorUI({
   onCameraFocus,
   onAutoRotateChange,
   onResetRotation,
+  onPreviewAnimation,
   onConfirmAndPlay,
 }: CharacterCreatorUIProps) {
   const playerName = useGameStore((s) => s.playerName);
@@ -76,6 +79,7 @@ export function CharacterCreatorUI({
 
   const [activeTab, setActiveTab] = useState<CreatorTab>('body');
   const [cameraFocus, setCameraFocus] = useState<CreatorCameraFocus>('full');
+  const [previewAnim, setPreviewAnim] = useState<AvatarLocomotionState>('idle');
   const [autoRotate, setAutoRotate] = useState(true);
   const [savedCharacters, setSavedCharacters] = useState<SavedCharacterRecord[]>([]);
 
@@ -220,6 +224,36 @@ export function CharacterCreatorUI({
           </button>
         </div>
 
+        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/15 bg-slate-950/75 p-2 shadow-xl backdrop-blur-md">
+          <span className="px-1.5 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+            Pose
+          </span>
+          {(
+            [
+              ['idle', 'Idle'],
+              ['walk', 'Andar'],
+              ['run', 'Correr'],
+              ['jump', 'Pular'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setPreviewAnim(id);
+                onPreviewAnimation(id);
+              }}
+              className={`rounded-xl px-2.5 py-1 text-xs font-semibold transition ${
+                previewAnim === id
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'bg-white/10 text-slate-200 hover:bg-white/20'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
         <div className="rounded-xl border border-white/10 bg-slate-950/60 px-3 py-1 text-[11px] text-slate-400 backdrop-blur-sm">
           Arraste com o mouse para girar 360° · Scroll para zoom · F3 Debug
         </div>
@@ -256,9 +290,9 @@ export function CharacterCreatorUI({
               maxLength={24}
               onChange={(e) => setPlayerName(e.target.value)}
               placeholder="Nome do personagem"
-              className="flex-1 rounded-xl border border-white/15 bg-slate-900/90 px-3 py-2 text-sm text-white outline-none focus:border-sky-400"
+              className="min-w-0 flex-1 rounded-xl border border-white/15 bg-slate-900/90 px-3 py-2 text-sm text-white outline-none focus:border-sky-400"
             />
-            <div className="flex rounded-xl border border-white/15 bg-slate-900/90 p-0.5 text-xs font-semibold">
+            <div className="flex shrink-0 rounded-xl border border-white/15 bg-slate-900/90 p-0.5 text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => handleGenderChange('female')}

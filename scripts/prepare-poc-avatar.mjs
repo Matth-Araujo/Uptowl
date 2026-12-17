@@ -44,13 +44,24 @@ function formatKb(bytes) {
 }
 
 function parseArgs(argv) {
-  const args = { inspect: false, base: null, hair: null, anims: null };
+  const args = {
+    inspect: false,
+    base: null,
+    hair: null,
+    anims: null,
+    outBase: 'poc_avatar.glb',
+    outHair: 'poc_hair.glb',
+    outAnims: 'poc_animations.glb',
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--inspect') args.inspect = true;
     else if (a === '--base') args.base = argv[++i];
     else if (a === '--hair') args.hair = argv[++i];
     else if (a === '--anims') args.anims = argv[++i];
+    else if (a === '--out-base') args.outBase = argv[++i];
+    else if (a === '--out-hair') args.outHair = argv[++i];
+    else if (a === '--out-anims') args.outAnims = argv[++i];
   }
   return args;
 }
@@ -435,7 +446,7 @@ async function main() {
       quantize({ quantizePosition: 14, quantizeNormal: 10, quantizeTexcoord: 12 }),
       meshopt({ encoder: MeshoptEncoder, level: 'medium' }),
     );
-    const outPath = path.join(OUT_DIR, 'poc_avatar.glb');
+    const outPath = path.join(OUT_DIR, args.outBase);
     await io.write(outPath, doc);
     const outBytes = fs.statSync(outPath).size;
 
@@ -445,7 +456,7 @@ async function main() {
       .getRoot()
       .listMeshes()
       .flatMap((m) => m.getExtras()?.targetNames ?? []);
-    console.log(`[BASE] ${path.basename(src)} -> public/assets/avatars/poc_avatar.glb`);
+    console.log(`[BASE] ${path.basename(src)} -> public/assets/avatars/${args.outBase}`);
     console.log(`  size: ${formatKb(rawBytes)} -> ${formatKb(outBytes)} (${((1 - outBytes / rawBytes) * 100).toFixed(1)}% saved)`);
     console.log(`  synthetic morph targets injected on ${count} primitive(s): ${JSON.stringify(targetNames)} (+${outfitPrimitives} skinned outfit shells)`);
     console.log(`  round-trip Meshopt decode: OK (${verify.getRoot().listMeshes().length} meshes, ${verify.getRoot().listSkins().length} skins)`);
@@ -460,11 +471,11 @@ async function main() {
       quantize({ quantizePosition: 14, quantizeNormal: 10, quantizeTexcoord: 12 }),
       meshopt({ encoder: MeshoptEncoder, level: 'medium' }),
     );
-    const outPath = path.join(OUT_DIR, 'poc_hair.glb');
+    const outPath = path.join(OUT_DIR, args.outHair);
     await io.write(outPath, doc);
     const outBytes = fs.statSync(outPath).size;
     await io.read(outPath);
-    console.log(`[HAIR] ${path.basename(src)} -> public/assets/avatars/poc_hair.glb`);
+    console.log(`[HAIR] ${path.basename(src)} -> public/assets/avatars/${args.outHair}`);
     console.log(`  size: ${formatKb(rawBytes)} -> ${formatKb(outBytes)} (${((1 - outBytes / rawBytes) * 100).toFixed(1)}% saved)`);
     console.log(`  round-trip Meshopt decode: OK`);
   }

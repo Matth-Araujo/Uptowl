@@ -6,13 +6,15 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { AssetManager } from '@/engine/AssetManager';
 import { audioManager } from '@/engine/AudioManager';
-import { InputManager } from '@/engine/InputManager';
+import { InputManager, type InputState } from '@/engine/InputManager';
 import { PhysicsWorld } from '@/engine/PhysicsWorld';
 import type { SceneController } from '@/engine/SceneController';
+import { expDamp } from '@/simulation/cameraMath';
 import {
   getGraphicsPreset,
   type GraphicsQuality,
 } from '@/simulation/graphicsSettings';
+import type { MinimapSnapshot } from '@/simulation/minimap';
 import { useGameStore } from '@/store/useGameStore';
 import type { EngineDebugStats } from '@/types/game';
 
@@ -20,8 +22,10 @@ const FIXED_TIMESTEP = 1 / 60;
 const MAX_FRAME_DELTA = 0.1;
 const SIM_SYNC_INTERVAL = 0.5; // Update Zustand clock/needs at 2Hz (never 60Hz)
 const DEBUG_STATS_INTERVAL = 0.25; // Push debug metrics at 4Hz
+const MINIMAP_SYNC_INTERVAL = 0.1; // Push radar canvas snapshot at 10Hz (outside React state)
 
 export type DebugStatsListener = (stats: EngineDebugStats) => void;
+export type MinimapListener = (snapshot: MinimapSnapshot | null) => void;
 
 /**
  * Core 60 FPS game engine (Three.js + Rapier + optional stylized Bloom post-processing).
@@ -47,10 +51,23 @@ export class GameEngine {
   private physicsAccumulator = 0;
   private simSyncAccumulator = 0;
   private debugAccumulator = 0;
+  private minimapAccumulator = 0;
   private framesSinceDebug = 0;
   private disposed = false;
 
   private debugListener: DebugStatsListener | null = null;
+  private minimapListener: MinimapListener | null = null;
+
+  // Photo Mode free-camera state (60 FPS engine-only; works across City, Penthouse & Interiors)
+  private wasPhotoMode = false;
+  private readonly savedCamPos = new THREE.Vector3();
+  private readonly savedCamQuat = new THREE.Quaternion();
+  private savedCamFov = 58;
+  private readonly photoPivot = new THREE.Vector3();
+  private photoYaw = 0;
+  private photoPitch = 0.2;
+  private photoDistance = 4.5;
+  private photoFov = 48;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -177,6 +194,8 @@ export class GameEngine {
     }
 
     audioManager.stopContinuousLoops();
+    this.wasPhotoMode = false;
+    useGameStore.getState().setPhotoModeActive(false);
 
     if (this.activeScene) {
       this.activeScene.dispose();
@@ -206,6 +225,36 @@ export class GameEngine {
     this.debugListener = listener;
   }
 
+  setMinimapListener(listener: MinimapListener | null): void {
+    this.minimapListener = listener;
+  }
+
+  setPhotoModeFov(fov: number): void {
+    this.photoFov = THREE.MathUtils.clamp(fov, 26, 92);
+    if (this.wasPhotoMode && this.activeScene) {
+      this.activeScene.camera.fov = this.photoFov;
+      this.activeScene.camera.updateProjectionMatrix();
+    }
+  }
+
+  /**
+   * Renders one crisp frame synchronously and exports it as a PNG data URL
+   * without needing `preserveDrawingBuffer: true` (keeps 60+ FPS overhead at zero).
+   */
+  captureScreenshot(): string | null {
+    if (!this.activeScene) return null;
+    if (this.composer && this.renderPass) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.activeScene.scene, this.activeScene.camera);
+    }
+    try {
+      return this.renderer.domElement.toDataURL('image/png');
+    } catch {
+      return null;
+    }
+  }
+
   dispatchSceneAction(action: string, payload?: unknown): void {
     this.activeScene?.handleAction?.(action, payload);
   }
@@ -232,6 +281,7 @@ export class GameEngine {
     const allowed =
       isGameplayScene &&
       !store.isPaused &&
+      !store.photoModeActive &&
       !store.buildModeActive &&
       !store.venueModalOpen &&
       !store.inventoryModalOpen &&
@@ -254,19 +304,37 @@ export class GameEngine {
     const store = useGameStore.getState();
 
     if (inputState.pausePressed) {
-      store.togglePaused();
+      if (store.photoModeActive) {
+        store.setPhotoModeActive(false);
+      } else {
+        store.togglePaused();
+      }
       this.syncPointerLockPolicy();
+    }
+    if (inputState.photoModePressed) {
+      const noModalOpen =
+        !store.venueModalOpen &&
+        !store.inventoryModalOpen &&
+        !store.contactsModalOpen &&
+        store.activeDialogueNpcId === null;
+      if (noModalOpen) {
+        store.togglePhotoMode();
+        this.syncPointerLockPolicy();
+      }
     }
     if (inputState.debugPressed) {
       store.toggleDebugOverlay();
     }
 
-    const isPaused = useGameStore.getState().isPaused;
-    if (isPaused) {
+    const latestStore = useGameStore.getState();
+    const isPaused = latestStore.isPaused;
+    const isPhotoMode = latestStore.photoModeActive;
+    const frozen = isPaused || isPhotoMode;
+    if (frozen) {
       audioManager.stopContinuousLoops();
     }
 
-    if (!isPaused && this.activeScene && this.physics) {
+    if (!frozen && this.activeScene && this.physics) {
       // Fixed-timestep physics loop (1/60s)
       this.physicsAccumulator += dt;
       while (this.physicsAccumulator >= FIXED_TIMESTEP) {
@@ -284,14 +352,28 @@ export class GameEngine {
     }
 
     if (this.activeScene) {
+      this.handlePhotoModeTransition(isPhotoMode);
       const minuteOfDay = useGameStore.getState().clock.minuteOfDay;
-      this.activeScene.update(isPaused ? 0 : dt, inputState, minuteOfDay);
+      if (isPhotoMode) {
+        this.updatePhotoCamera(dt, inputState);
+      } else {
+        this.activeScene.update(isPaused ? 0 : dt, inputState, minuteOfDay);
+      }
 
       this.renderer.info.reset();
       if (this.composer && this.renderPass) {
         this.composer.render();
       } else {
         this.renderer.render(this.activeScene.scene, this.activeScene.camera);
+      }
+
+      // Low-frequency imperative radar snapshot (10Hz, bypasses React/Zustand)
+      if (this.minimapListener) {
+        this.minimapAccumulator += dt;
+        if (this.minimapAccumulator >= MINIMAP_SYNC_INTERVAL) {
+          this.minimapAccumulator = 0;
+          this.minimapListener(this.activeScene.getMinimapSnapshot?.() ?? null);
+        }
       }
     }
 
@@ -323,6 +405,67 @@ export class GameEngine {
       this.debugAccumulator = 0;
     }
   };
+
+  private handlePhotoModeTransition(active: boolean): void {
+    if (!this.activeScene || active === this.wasPhotoMode) return;
+    const cam = this.activeScene.camera;
+
+    if (active) {
+      this.savedCamPos.copy(cam.position);
+      this.savedCamQuat.copy(cam.quaternion);
+      this.savedCamFov = cam.fov;
+
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+      this.photoDistance = 4.6;
+      this.photoPivot.copy(cam.position).addScaledVector(forward, this.photoDistance);
+      const offset = cam.position.clone().sub(this.photoPivot);
+      this.photoYaw = Math.atan2(offset.x, offset.z);
+      this.photoPitch = Math.asin(THREE.MathUtils.clamp(offset.y / this.photoDistance, -0.95, 0.95));
+      this.photoFov = cam.fov;
+    } else {
+      cam.position.copy(this.savedCamPos);
+      cam.quaternion.copy(this.savedCamQuat);
+      if (Math.abs(cam.fov - this.savedCamFov) > 0.01) {
+        cam.fov = this.savedCamFov;
+        cam.updateProjectionMatrix();
+      }
+    }
+    this.wasPhotoMode = active;
+  }
+
+  private updatePhotoCamera(dt: number, input: Readonly<InputState>): void {
+    if (!this.activeScene) return;
+    const cam = this.activeScene.camera;
+
+    this.photoYaw -= input.lookX * 0.0065;
+    this.photoPitch = THREE.MathUtils.clamp(this.photoPitch + input.lookY * 0.0055, -1.25, 1.35);
+    this.photoDistance = THREE.MathUtils.clamp(this.photoDistance + input.zoomDelta * 0.45, 0.8, 22);
+
+    const moveSpeed = (input.sprint ? 12 : 5.5) * Math.max(dt, 1 / 120);
+    if (
+      Math.abs(input.moveX) > 0.01 ||
+      Math.abs(input.moveZ) > 0.01 ||
+      Math.abs(input.verticalMove) > 0.01
+    ) {
+      const fwdX = -Math.sin(this.photoYaw);
+      const fwdZ = -Math.cos(this.photoYaw);
+      const rightX = Math.cos(this.photoYaw);
+      const rightZ = -Math.sin(this.photoYaw);
+      this.photoPivot.x += (rightX * input.moveX + fwdX * -input.moveZ) * moveSpeed;
+      this.photoPivot.z += (rightZ * input.moveX + fwdZ * -input.moveZ) * moveSpeed;
+      this.photoPivot.y = Math.max(0.2, this.photoPivot.y + input.verticalMove * moveSpeed * 0.75);
+    }
+
+    const cosP = Math.cos(this.photoPitch);
+    const tx = this.photoPivot.x + Math.sin(this.photoYaw) * cosP * this.photoDistance;
+    const ty = Math.max(0.18, this.photoPivot.y + Math.sin(this.photoPitch) * this.photoDistance);
+    const tz = this.photoPivot.z + Math.cos(this.photoYaw) * cosP * this.photoDistance;
+
+    cam.position.x = expDamp(cam.position.x, tx, 18, dt || FIXED_TIMESTEP);
+    cam.position.y = expDamp(cam.position.y, ty, 18, dt || FIXED_TIMESTEP);
+    cam.position.z = expDamp(cam.position.z, tz, 18, dt || FIXED_TIMESTEP);
+    cam.lookAt(this.photoPivot);
+  }
 
   private readonly handleResize = (): void => {
     const width = this.container.clientWidth || window.innerWidth;

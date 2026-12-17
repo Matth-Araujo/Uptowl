@@ -25,6 +25,10 @@ export interface PlayerNeeds {
   /** 0..100 */
   hunger: number;
   /** 0..100 */
+  social: number;
+  /** 0..100 */
+  fun: number;
+  /** 0..100 (overall mood retained for backwards compatibility with legacy venues/saves) */
   mood: number;
 }
 
@@ -134,7 +138,11 @@ export interface SaveDataV1 {
   relationships: Record<string, NPCRelationshipState>;
 }
 
-export type SaveData = SaveDataV1;
+export interface SaveDataV2 extends Omit<SaveDataV1, 'schemaVersion'> {
+  schemaVersion: 2;
+}
+
+export type SaveData = SaveDataV2;
 
 export interface SaveSlotSummary {
   slotId: string;

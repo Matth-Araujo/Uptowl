@@ -37,7 +37,7 @@ describe('venues, shops, jobs & inventory simulation (Phase 3B)', () => {
 
     const clock = { ...createInitialClock(), minuteOfDay: 10 * 60 };
     const ok = executeVenueActivity(
-      { money: 500, needs: { energy: 80, hunger: 80, mood: 80 }, clock },
+      { money: 500, needs: { energy: 80, hunger: 80, social: 80, fun: 80, mood: 80 }, clock },
       job!,
     );
     expect(ok.success).toBe(true);
@@ -46,7 +46,7 @@ describe('venues, shops, jobs & inventory simulation (Phase 3B)', () => {
     expect(ok.needs.energy).toBeLessThan(80);
 
     const tired = executeVenueActivity(
-      { money: 500, needs: { energy: 5, hunger: 80, mood: 80 }, clock },
+      { money: 500, needs: { energy: 5, hunger: 80, social: 80, fun: 80, mood: 80 }, clock },
       job!,
     );
     expect(tired.success).toBe(false);

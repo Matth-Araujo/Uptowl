@@ -21,6 +21,8 @@ import { CharacterCreatorUI } from '@/ui/creator/CharacterCreatorUI';
 import { GarageUI } from '@/ui/garage/GarageUI';
 import { GameHUD } from '@/ui/hud/GameHUD';
 import { InventoryModal } from '@/ui/hud/InventoryModal';
+import { Minimap, type MinimapHandle } from '@/ui/hud/Minimap';
+import { PhotoModeUI } from '@/ui/hud/PhotoModeUI';
 import { DebugOverlay } from '@/ui/menus/DebugOverlay';
 import { PauseSaveMenu } from '@/ui/menus/PauseSaveMenu';
 import { VenueModalUI } from '@/ui/shops/VenueModalUI';
@@ -32,11 +34,13 @@ const AUTOSAVE_INTERVAL_MS = 60_000;
 export function App() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
+  const minimapRef = useRef<MinimapHandle | null>(null);
   const [debugStats, setDebugStats] = useState<EngineDebugStats | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
 
   const activeScene = useGameStore((s) => s.activeScene);
+  const photoModeActive = useGameStore((s) => s.photoModeActive);
   const graphicsQuality = useGameStore((s) => s.graphicsQuality);
   const appearance = useGameStore((s) => s.appearance);
   const penthouseFurniture = useGameStore((s) => s.penthouseFurniture);
@@ -76,6 +80,9 @@ export function App() {
       if (!cancelled) {
         setDebugStats(stats);
       }
+    });
+    engine.setMinimapListener((snapshot) => {
+      minimapRef.current?.draw(snapshot);
     });
 
     // Hydrate last autosave or active player character, then boot into Solaria Bay City (Phase 5A)
@@ -122,6 +129,7 @@ export function App() {
       cancelled = true;
       window.clearInterval(autosaveTimer);
       engine.setDebugListener(null);
+      engine.setMinimapListener(null);
       engine.dispose();
       engineRef.current = null;
     };
@@ -219,6 +227,23 @@ export function App() {
     engineRef.current?.dispatchSceneAction('teleport_location', locationId);
   };
 
+  const handleCapturePhoto = () => {
+    const dataUrl = engineRef.current?.captureScreenshot();
+    if (!dataUrl) {
+      useGameStore.getState().setToast('Não foi possível capturar a imagem.');
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `uptown-photo-${Date.now()}.png`;
+    link.click();
+    useGameStore.getState().setToast('Foto salva como PNG!');
+  };
+
+  const handlePhotoFovChange = (fov: number) => {
+    engineRef.current?.setPhotoModeFov(fov);
+  };
+
   return (
     <div className="relative h-full w-full overflow-hidden bg-slate-950">
       {/* 3D Engine Viewport (managed imperatively outside React) */}
@@ -241,7 +266,8 @@ export function App() {
 
       {ready && (
         <>
-          <DebugOverlay stats={debugStats} />
+          {!photoModeActive && <DebugOverlay stats={debugStats} />}
+          {activeScene === 'city' && !photoModeActive && <Minimap ref={minimapRef} />}
 
           {activeScene === 'creator' ? (
             <CharacterCreatorUI
@@ -277,6 +303,7 @@ export function App() {
             </>
           )}
 
+          <PhotoModeUI onCapture={handleCapturePhoto} onFovChange={handlePhotoFovChange} />
           <PauseSaveMenu />
         </>
       )}

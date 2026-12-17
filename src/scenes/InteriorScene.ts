@@ -97,6 +97,7 @@ export class InteriorScene implements SceneController {
     );
     presentNpcs.forEach((npcDef, idx) => {
       const rig = new CharacterRig(npcDef.appearance);
+      void rig.tryAttachGlb(ctx.assets, npcDef.appearance.gender);
       const col = idx % 3;
       const row = Math.floor(idx / 3);
       const pos = new THREE.Vector3(-2.8 + col * 2.8, 0, -1.5 + row * 2.6);

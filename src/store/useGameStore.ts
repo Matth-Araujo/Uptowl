@@ -14,7 +14,7 @@ import {
   VEHICLE_WHEELS,
 } from '@/data/vehicles';
 import { audioManager } from '@/engine/AudioManager';
-import { createDefaultSave } from '@/persistence/saveSchema';
+import { CURRENT_SAVE_VERSION, createDefaultSave } from '@/persistence/saveSchema';
 import { cloneAppearance } from '@/simulation/appearance';
 import { validateFurniturePlacement } from '@/simulation/buildingGrid';
 import { advanceClock } from '@/simulation/clock';
@@ -27,10 +27,12 @@ import {
   createInitialRelationship,
   evaluateDateInvitation,
   evaluateGiftForNPC,
+  evaluatePenthouseInvite,
   isStageAtLeast,
   MAX_GIFTS_PER_DAY,
   type DateOutcome,
   type GiftEvaluation,
+  type PenthouseInviteOutcome,
 } from '@/simulation/relationship';
 import {
   createOwnedVehicleFromModel,
@@ -75,6 +77,7 @@ export interface NearbyInteractionPrompt {
 export interface GameStoreState {
   activeScene: SceneId;
   isPaused: boolean;
+  photoModeActive: boolean;
   showDebugOverlay: boolean;
   graphicsQuality: GraphicsQuality;
   currentSlotId: string;
@@ -106,6 +109,7 @@ export interface GameStoreState {
   relationships: Record<string, NPCRelationshipState>;
   activeDialogueNpcId: string | null;
   contactsModalOpen: boolean;
+  penthouseGuestNpcId: string | null;
 
   // Build / Decoration mode UI state (low-frequency)
   buildModeActive: boolean;
@@ -121,6 +125,8 @@ export interface GameStoreState {
   setActiveScene: (scene: SceneId) => void;
   setPaused: (paused: boolean) => void;
   togglePaused: () => void;
+  setPhotoModeActive: (active: boolean) => void;
+  togglePhotoMode: () => void;
   toggleDebugOverlay: () => void;
   setGraphicsQuality: (quality: GraphicsQuality) => void;
   setTimeScale: (scale: number) => void;
@@ -185,6 +191,8 @@ export interface GameStoreState {
   chooseNpcDialogue: (npcId: string, choice: NPCDialogueChoice) => void;
   giveGiftToNpc: (npcId: string, itemId: string) => GiftEvaluation | null;
   inviteNpcOnDate: (npcId: string, locationId: LocationId) => DateOutcome | null;
+  inviteNpcToPenthouse: (npcId: string) => PenthouseInviteOutcome | null;
+  dismissPenthouseGuest: () => void;
   confessRomanceToNpc: (npcId: string) => string | null;
   completeSpecialEventChoice: (npcId: string, choice: NPCDialogueChoice) => void;
   advanceNpcQuest: (
@@ -202,6 +210,7 @@ const initialSave = createDefaultSave();
 export const useGameStore = create<GameStoreState>((set, get) => ({
   activeScene: initialSave.activeScene,
   isPaused: false,
+  photoModeActive: false,
   showDebugOverlay: true,
   graphicsQuality: 'medium',
   currentSlotId: initialSave.slotId,
@@ -233,6 +242,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   relationships: initialSave.relationships,
   activeDialogueNpcId: null,
   contactsModalOpen: false,
+  penthouseGuestNpcId: null,
 
   buildModeActive: false,
   buildTool: 'select',
@@ -253,12 +263,25 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setPaused: (isPaused) =>
     set((state) => ({
       isPaused,
+      photoModeActive: isPaused ? false : state.photoModeActive,
       clock: { ...state.clock, paused: isPaused },
     })),
 
   togglePaused: () => {
     const next = !get().isPaused;
     get().setPaused(next);
+  },
+
+  setPhotoModeActive: (photoModeActive) =>
+    set((state) => ({
+      photoModeActive,
+      buildModeActive: photoModeActive ? false : state.buildModeActive,
+    })),
+
+  togglePhotoMode: () => {
+    const state = get();
+    if (state.isPaused || state.activeScene === 'creator' || state.activeScene === 'garage') return;
+    state.setPhotoModeActive(!state.photoModeActive);
   },
 
   toggleDebugOverlay: () => set((state) => ({ showDebugOverlay: !state.showDebugOverlay })),
@@ -305,6 +328,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         clock: nextClock,
         needs: nextNeeds,
         relationships: nextRelationships,
+        penthouseGuestNpcId: nextClock.day > state.clock.day ? null : state.penthouseGuestNpcId,
       };
     }),
 
@@ -589,6 +613,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         energy: energyDelta,
         hunger: hungerDelta,
         mood: moodDelta,
+        fun: moodDelta ? Math.round(moodDelta * 0.7) : 0,
       }),
       toastMessage: `${label} concluído!`,
     });
@@ -856,9 +881,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const updated = applyAffinityDelta(current, choice.affinityDelta);
       return {
         relationships: { ...state.relationships, [npcId]: updated },
-        needs: choice.moodDelta
-          ? applyNeedDelta(state.needs, { mood: choice.moodDelta })
-          : state.needs,
+        needs: applyNeedDelta(state.needs, {
+          mood: choice.moodDelta ?? 0,
+          social: choice.affinityDelta >= 0 ? 8 : 2,
+          fun: choice.affinityDelta > 0 ? 3 : 0,
+        }),
       };
     });
   },
@@ -888,7 +915,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       inventory: nextInv,
       relationships: { ...state.relationships, [npcId]: updated },
-      needs: applyNeedDelta(state.needs, { mood: evaluation.affinityDelta > 0 ? 8 : -3 }),
+      needs: applyNeedDelta(state.needs, {
+        mood: evaluation.affinityDelta > 0 ? 8 : -3,
+        social: 10,
+      }),
       toastMessage: `Presente entregue para ${npc.name} (${evaluation.affinityDelta >= 0 ? `+${evaluation.affinityDelta}` : evaluation.affinityDelta} ❤)`,
     });
     return evaluation;
@@ -914,11 +944,56 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     set({
       relationships: { ...state.relationships, [npcId]: updated },
-      needs: applyNeedDelta(state.needs, { mood: outcome.moodDelta, energy: -10 }),
+      needs: applyNeedDelta(state.needs, {
+        mood: outcome.moodDelta,
+        social: 24,
+        fun: 18,
+        energy: -10,
+      }),
       clock: { ...nextClock, timeScale: state.clock.timeScale, paused: state.clock.paused },
       toastMessage: `Encontro incrível com ${npc.name} (+${outcome.affinityDelta} ❤)!`,
     });
     return outcome;
+  },
+
+  inviteNpcToPenthouse: (npcId) => {
+    const npc = getNPCById(npcId);
+    if (!npc) return null;
+    const state = get();
+    const current = state.relationships[npcId] ?? createInitialRelationship(npcId);
+    const outcome = evaluatePenthouseInvite(npc, current);
+    if (!outcome.accepted) {
+      set({ toastMessage: outcome.narrative });
+      return outcome;
+    }
+
+    const updated = applyAffinityDelta(current, outcome.affinityDelta);
+    audioManager.playSfx('romance_up');
+    set({
+      relationships: { ...state.relationships, [npcId]: updated },
+      needs: applyNeedDelta(state.needs, {
+        social: outcome.socialDelta,
+        fun: outcome.funDelta,
+        mood: 15,
+      }),
+      penthouseGuestNpcId: npc.id,
+      activeScene: 'penthouse',
+      activeLocationId: null,
+      activeDialogueNpcId: null,
+      nearbyInteraction: null,
+      toastMessage: `${npc.name} está visitando sua cobertura!`,
+    });
+    return outcome;
+  },
+
+  dismissPenthouseGuest: () => {
+    const guestId = get().penthouseGuestNpcId;
+    if (!guestId) return;
+    const npc = getNPCById(guestId);
+    set({
+      penthouseGuestNpcId: null,
+      toastMessage: npc ? `${npc.name} se despediu e voltou para a cidade.` : 'Visita encerrada.',
+    });
   },
 
   confessRomanceToNpc: (npcId) => {
@@ -937,7 +1012,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     audioManager.playSfx('quest_complete');
     set({
       relationships: { ...state.relationships, [npcId]: updated },
-      needs: applyNeedDelta(state.needs, { mood: 30 }),
+      needs: applyNeedDelta(state.needs, { mood: 30, social: 25, fun: 25 }),
       toastMessage: `Agora você e ${npc.name} estão namorando! ❤️`,
     });
     return `"Sim!! Eu estava esperando você dizer isso. Agora somos oficialmente um casal!" ❤️`;
@@ -958,9 +1033,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           ...state.relationships,
           [npcId]: { ...updated, completedEvents },
         },
-        needs: choice.moodDelta
-          ? applyNeedDelta(state.needs, { mood: choice.moodDelta })
-          : state.needs,
+        needs: applyNeedDelta(state.needs, {
+          mood: choice.moodDelta ?? 0,
+          social: choice.affinityDelta >= 0 ? 8 : 2,
+          fun: choice.affinityDelta > 0 ? 3 : 0,
+        }),
         toastMessage: `Evento Especial "${npc.specialEvent.title}" concluído!`,
       };
     });
@@ -1017,7 +1094,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   toSaveData: (slotId, slotName) => {
     const state = get();
     return {
-      schemaVersion: 1,
+      schemaVersion: CURRENT_SAVE_VERSION,
       slotId: slotId ?? state.currentSlotId,
       slotName: slotName ?? state.currentSlotName,
       savedAt: new Date().toISOString(),
@@ -1063,6 +1140,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeVehicleInstanceId: save.vehicles.activeVehicleInstanceId,
       relationships: save.relationships,
       isPaused: false,
+      photoModeActive: false,
+      penthouseGuestNpcId: null,
       buildModeActive: false,
       selectedInstanceId: null,
       selectedCatalogId: null,

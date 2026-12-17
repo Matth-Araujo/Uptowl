@@ -13,7 +13,10 @@ export interface InputState {
   buildModePressed: boolean;
   cancelPressed: boolean;
   pausePressed: boolean;
+  photoModePressed: boolean;
   debugPressed: boolean;
+  /** Vertical free-camera input (-1 = Q down, +1 = E up) for Photo Mode */
+  verticalMove: number;
   /** Normalized device coordinates (-1..1) of pointer over the canvas */
   pointerNdcX: number;
   pointerNdcY: number;
@@ -78,7 +81,9 @@ export class InputManager {
     buildModePressed: false,
     cancelPressed: false,
     pausePressed: false,
+    photoModePressed: false,
     debugPressed: false,
+    verticalMove: 0,
     pointerNdcX: 0,
     pointerNdcY: 0,
     primaryClickPressed: false,
@@ -178,7 +183,10 @@ export class InputManager {
     const recentlyUnlockedByEsc = performance.now() - this.lastPointerLockExitTime < ESC_UNLOCK_GRACE_MS;
     let pausePressed =
       this.keysJustPressed.has('Escape') && !this.pointerLocked && !recentlyUnlockedByEsc;
+    const photoModePressed = this.keysJustPressed.has('KeyP');
     const debugPressed = this.keysJustPressed.has('F3');
+    const verticalMove =
+      (this.keysDown.has('KeyE') ? 1 : 0) - (this.keysDown.has('KeyQ') ? 1 : 0);
 
     // Gamepad API polling
     let gamepadConnected = false;
@@ -243,7 +251,9 @@ export class InputManager {
     this.state.buildModePressed = buildModePressed;
     this.state.cancelPressed = cancelPressed;
     this.state.pausePressed = pausePressed;
+    this.state.photoModePressed = photoModePressed;
     this.state.debugPressed = debugPressed;
+    this.state.verticalMove = verticalMove;
     this.state.pointerNdcX = this.pointerNdcX;
     this.state.pointerNdcY = this.pointerNdcY;
     this.state.primaryClickPressed = this.pendingPrimaryClick;

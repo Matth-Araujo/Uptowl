@@ -4,7 +4,7 @@ import { createInitialClock } from '@/simulation/clock';
 import { createInitialNeeds } from '@/simulation/needs';
 import type { CharacterAppearance, SaveData, SaveSlotSummary } from '@/types/game';
 
-export const CURRENT_SAVE_VERSION = 1 as const;
+export const CURRENT_SAVE_VERSION = 2 as const;
 export const AUTOSAVE_SLOT_ID = 'autosave';
 export const STARTING_MONEY = 25000;
 

@@ -1,12 +1,14 @@
 import {
   Backpack,
   Building2,
+  Camera,
   Car,
   Clock,
   CloudRain,
   Compass,
   DoorOpen,
   FastForward,
+  Gamepad2,
   Gauge,
   Hammer,
   Heart,
@@ -16,16 +18,17 @@ import {
   Pause,
   Play,
   Save,
-  Smile,
   Sparkles,
   Store,
   Sun,
   UserPen,
+  Users,
   Utensils,
   Zap,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { CITY_LOCATIONS, type LocationId } from '@/data/locations';
+import { getNPCById } from '@/data/npcs';
 import { saveService } from '@/persistence/saveService';
 import { formatClockTime, getDayPeriod, getWeekdayLabel } from '@/simulation/clock';
 import { formatCurrency } from '@/simulation/economy';
@@ -64,11 +67,15 @@ export function GameHUD({
   const isDriving = useGameStore((s) => s.isDriving);
   const vehicleSpeedKmh = useGameStore((s) => s.vehicleSpeedKmh);
   const isPaused = useGameStore((s) => s.isPaused);
+  const photoModeActive = useGameStore((s) => s.photoModeActive);
+  const penthouseGuestNpcId = useGameStore((s) => s.penthouseGuestNpcId);
   const buildModeActive = useGameStore((s) => s.buildModeActive);
   const nearbyInteraction = useGameStore((s) => s.nearbyInteraction);
   const toastMessage = useGameStore((s) => s.toastMessage);
 
   const togglePaused = useGameStore((s) => s.togglePaused);
+  const togglePhotoMode = useGameStore((s) => s.togglePhotoMode);
+  const dismissPenthouseGuest = useGameStore((s) => s.dismissPenthouseGuest);
   const toggleBuildMode = useGameStore((s) => s.toggleBuildMode);
   const interactWithFurniture = useGameStore((s) => s.interactWithFurniture);
   const enterCityVenue = useGameStore((s) => s.enterCityVenue);
@@ -132,7 +139,17 @@ export function GameHUD({
   const period = getDayPeriod(clock.minuteOfDay);
   const isCity = activeScene === 'city';
   const isInterior = activeScene === 'interior';
+  const isPenthouse = activeScene === 'penthouse';
+  const penthouseGuest = penthouseGuestNpcId ? getNPCById(penthouseGuestNpcId) : null;
   const totalItemsInBag = inventory.reduce((acc, item) => acc + item.quantity, 0);
+
+  if (photoModeActive) {
+    return toastMessage ? (
+      <div className="pointer-events-none fixed top-5 left-1/2 z-50 -translate-x-1/2 rounded-full border border-sky-400/30 bg-slate-950/90 px-4 py-2 text-xs font-medium text-sky-200 shadow-2xl backdrop-blur-md">
+        {toastMessage}
+      </div>
+    ) : null;
+  }
 
   return (
     <>
@@ -197,6 +214,15 @@ export function GameHUD({
 
               <button
                 type="button"
+                onClick={togglePhotoMode}
+                className="rounded-lg bg-white/10 p-2 text-slate-200 transition hover:bg-white/20"
+                title="Modo Foto (P)"
+              >
+                <Camera className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
                 onClick={handleQuickSave}
                 className="rounded-lg bg-white/10 p-2 text-slate-200 transition hover:bg-white/20"
                 title="Salvar Rápido (IndexedDB)"
@@ -226,6 +252,22 @@ export function GameHUD({
                   : 'Clique na tela para câmera livre (ESC solta)'}
               </span>
             </div>
+
+            {isPenthouse && penthouseGuest && (
+              <div className="flex items-center gap-2 rounded-xl border border-pink-400/30 bg-slate-950/75 px-3 py-1.5 text-xs text-pink-200 backdrop-blur-md">
+                <Heart className="h-3.5 w-3.5 fill-pink-400 text-pink-400" />
+                <span>
+                  Visita: <strong className="text-white">{penthouseGuest.name}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={dismissPenthouseGuest}
+                  className="ml-1 rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-white/20"
+                >
+                  Encerrar
+                </button>
+              </div>
+            )}
           </div>
 
           {/* City Quick GPS Drawer */}
@@ -278,7 +320,7 @@ export function GameHUD({
                 </span>
               )}
             </div>
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <NeedBar
                 label="Energia"
                 value={needs.energy}
@@ -292,9 +334,15 @@ export function GameHUD({
                 barClass="bg-emerald-400"
               />
               <NeedBar
-                label="Humor"
-                value={needs.mood}
-                icon={<Smile className="h-3.5 w-3.5 text-sky-400" />}
+                label="Social"
+                value={needs.social}
+                icon={<Users className="h-3.5 w-3.5 text-pink-400" />}
+                barClass="bg-pink-400"
+              />
+              <NeedBar
+                label="Diversão"
+                value={needs.fun}
+                icon={<Gamepad2 className="h-3.5 w-3.5 text-sky-400" />}
                 barClass="bg-sky-400"
               />
             </div>

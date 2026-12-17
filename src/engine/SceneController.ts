@@ -1,0 +1,28 @@
+import type * as THREE from 'three';
+import type { AssetManager } from '@/engine/AssetManager';
+import type { InputState } from '@/engine/InputManager';
+import type { PhysicsWorld } from '@/engine/PhysicsWorld';
+import type { SceneId } from '@/types/game';
+
+export interface SceneContext {
+  physics: PhysicsWorld;
+  assets: AssetManager;
+}
+
+export interface SceneController {
+  readonly id: SceneId;
+  readonly scene: THREE.Scene;
+  readonly camera: THREE.PerspectiveCamera;
+
+  init(ctx: SceneContext): Promise<void>;
+  fixedUpdate(fixedDt: number, input: Readonly<InputState>): void;
+  update(dt: number, input: Readonly<InputState>, minuteOfDay: number): void;
+  onResize(width: number, height: number): void;
+  dispose(): void;
+
+  /** Optional debug/test hook for interactive actions triggered by HUD buttons */
+  handleAction?(action: string, payload?: unknown): void;
+
+  /** Optional telemetry for streamed world chunks */
+  getActiveChunkCount?(): number;
+}

@@ -1,0 +1,293 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { AssetManager } from '@/engine/AssetManager';
+import { audioManager } from '@/engine/AudioManager';
+import { InputManager } from '@/engine/InputManager';
+import { PhysicsWorld } from '@/engine/PhysicsWorld';
+import type { SceneController } from '@/engine/SceneController';
+import {
+  getGraphicsPreset,
+  type GraphicsQuality,
+} from '@/simulation/graphicsSettings';
+import { useGameStore } from '@/store/useGameStore';
+import type { EngineDebugStats } from '@/types/game';
+
+const FIXED_TIMESTEP = 1 / 60;
+const MAX_FRAME_DELTA = 0.1;
+const SIM_SYNC_INTERVAL = 0.5; // Update Zustand clock/needs at 2Hz (never 60Hz)
+const DEBUG_STATS_INTERVAL = 0.25; // Push debug metrics at 4Hz
+
+export type DebugStatsListener = (stats: EngineDebugStats) => void;
+
+/**
+ * Core 60 FPS game engine (Three.js + Rapier + optional stylized Bloom post-processing).
+ * Runs completely outside React to satisfy the 60 FPS Golden Rule.
+ */
+export class GameEngine {
+  private readonly container: HTMLElement;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly input = new InputManager();
+  private readonly assets = new AssetManager();
+  private physics: PhysicsWorld | null = null;
+  private activeScene: SceneController | null = null;
+
+  // Stylized post-processing pipeline (toggled cleanly by graphicsQuality preset)
+  private composer: EffectComposer | null = null;
+  private renderPass: RenderPass | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private graphicsQuality: GraphicsQuality = 'medium';
+
+  private rafId: number | null = null;
+  private lastTimestamp = 0;
+  private physicsAccumulator = 0;
+  private simSyncAccumulator = 0;
+  private debugAccumulator = 0;
+  private framesSinceDebug = 0;
+  private disposed = false;
+
+  private debugListener: DebugStatsListener | null = null;
+
+  constructor(container: HTMLElement) {
+    this.container = container;
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+    this.renderer.setSize(width, height);
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    container.appendChild(this.renderer.domElement);
+
+    this.applyGraphicsQuality(useGameStore.getState().graphicsQuality);
+    this.input.attach(this.renderer.domElement);
+    window.addEventListener('resize', this.handleResize);
+  }
+
+  applyGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    const preset = getGraphicsPreset(quality);
+
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.maxPixelRatio));
+    this.renderer.shadowMap.enabled = preset.shadowsEnabled;
+    this.renderer.toneMappingExposure = preset.toneMappingExposure;
+
+    if (this.bloomPass) {
+      this.bloomPass.strength = preset.bloomStrength;
+      this.bloomPass.threshold = preset.bloomThreshold;
+      this.bloomPass.radius = preset.bloomRadius;
+    }
+
+    if (this.activeScene) {
+      this.rebuildPostProcessing();
+    }
+  }
+
+  private rebuildPostProcessing(): void {
+    this.composer?.dispose();
+    this.composer = null;
+    this.renderPass = null;
+    this.bloomPass = null;
+
+    if (!this.activeScene) return;
+    const preset = getGraphicsPreset(this.graphicsQuality);
+    if (!preset.bloomEnabled) return;
+
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+
+    const composer = new EffectComposer(this.renderer);
+    composer.setPixelRatio(Math.min(window.devicePixelRatio, preset.maxPixelRatio));
+    composer.setSize(width, height);
+
+    const renderPass = new RenderPass(this.activeScene.scene, this.activeScene.camera);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(width, height),
+      preset.bloomStrength,
+      preset.bloomRadius,
+      preset.bloomThreshold,
+    );
+    const outputPass = new OutputPass();
+
+    composer.addPass(renderPass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
+
+    this.composer = composer;
+    this.renderPass = renderPass;
+    this.bloomPass = bloomPass;
+  }
+
+  async init(initialScene: SceneController): Promise<void> {
+    this.physics = await PhysicsWorld.create();
+    if (this.disposed) return;
+
+    await this.setScene(initialScene);
+    this.startLoop();
+  }
+
+  async setScene(nextScene: SceneController): Promise<void> {
+    if (!this.physics) {
+      throw new Error('PhysicsWorld not initialized before setScene.');
+    }
+
+    audioManager.stopContinuousLoops();
+
+    if (this.activeScene) {
+      this.activeScene.dispose();
+      this.activeScene = null;
+    }
+
+    await nextScene.init({
+      physics: this.physics,
+      assets: this.assets,
+    });
+    if (this.disposed) {
+      nextScene.dispose();
+      return;
+    }
+
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    nextScene.onResize(width, height);
+    this.activeScene = nextScene;
+    this.rebuildPostProcessing();
+    useGameStore.getState().setActiveScene(nextScene.id);
+  }
+
+  setDebugListener(listener: DebugStatsListener | null): void {
+    this.debugListener = listener;
+  }
+
+  dispatchSceneAction(action: string, payload?: unknown): void {
+    this.activeScene?.handleAction?.(action, payload);
+  }
+
+  getActiveSceneId(): SceneController['id'] | null {
+    return this.activeScene?.id ?? null;
+  }
+
+  private startLoop(): void {
+    if (this.rafId !== null) return;
+    this.lastTimestamp = performance.now();
+    this.rafId = requestAnimationFrame(this.tick);
+  }
+
+  private readonly tick = (timestamp: number): void => {
+    if (this.disposed) return;
+    this.rafId = requestAnimationFrame(this.tick);
+
+    const rawDt = (timestamp - this.lastTimestamp) / 1000;
+    this.lastTimestamp = timestamp;
+    const dt = Math.min(Math.max(rawDt, 0), MAX_FRAME_DELTA);
+
+    const inputState = this.input.poll();
+    const store = useGameStore.getState();
+
+    if (inputState.pausePressed) {
+      store.togglePaused();
+    }
+    if (inputState.debugPressed) {
+      store.toggleDebugOverlay();
+    }
+
+    const isPaused = useGameStore.getState().isPaused;
+    if (isPaused) {
+      audioManager.stopContinuousLoops();
+    }
+
+    if (!isPaused && this.activeScene && this.physics) {
+      // Fixed-timestep physics loop (1/60s)
+      this.physicsAccumulator += dt;
+      while (this.physicsAccumulator >= FIXED_TIMESTEP) {
+        this.activeScene.fixedUpdate(FIXED_TIMESTEP, inputState);
+        this.physics.step(FIXED_TIMESTEP);
+        this.physicsAccumulator -= FIXED_TIMESTEP;
+      }
+
+      // Low-frequency simulation bridge to Zustand (2Hz)
+      this.simSyncAccumulator += dt;
+      if (this.simSyncAccumulator >= SIM_SYNC_INTERVAL) {
+        useGameStore.getState().advanceSimulation(this.simSyncAccumulator);
+        this.simSyncAccumulator = 0;
+      }
+    }
+
+    if (this.activeScene) {
+      const minuteOfDay = useGameStore.getState().clock.minuteOfDay;
+      this.activeScene.update(isPaused ? 0 : dt, inputState, minuteOfDay);
+
+      if (this.composer && this.renderPass) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.activeScene.scene, this.activeScene.camera);
+      }
+    }
+
+    // Low-frequency debug telemetry (4Hz)
+    this.framesSinceDebug += 1;
+    this.debugAccumulator += rawDt > 0 ? rawDt : FIXED_TIMESTEP;
+    if (this.debugAccumulator >= DEBUG_STATS_INTERVAL) {
+      if (this.debugListener && this.activeScene) {
+        const fps = Math.round(this.framesSinceDebug / this.debugAccumulator);
+        const frameTimeMs = Number(
+          ((this.debugAccumulator / this.framesSinceDebug) * 1000).toFixed(1),
+        );
+        const info = this.renderer.info;
+
+        this.debugListener({
+          fps,
+          frameTimeMs,
+          drawCalls: info.render.calls,
+          triangles: info.render.triangles,
+          geometries: info.memory.geometries,
+          textures: info.memory.textures,
+          physicsBodies: this.physics?.getBodyCount() ?? 0,
+          activeChunks: this.activeScene.getActiveChunkCount?.() ?? 0,
+          gamepadConnected: inputState.gamepadConnected,
+          sceneId: this.activeScene.id,
+        });
+      }
+      this.framesSinceDebug = 0;
+      this.debugAccumulator = 0;
+    }
+  };
+
+  private readonly handleResize = (): void => {
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.renderer.setSize(width, height);
+    this.composer?.setSize(width, height);
+    this.activeScene?.onResize(width, height);
+  };
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    audioManager.stopContinuousLoops();
+    window.removeEventListener('resize', this.handleResize);
+    this.input.detach();
+    this.composer?.dispose();
+    this.composer = null;
+    this.activeScene?.dispose();
+    this.activeScene = null;
+    this.physics?.dispose();
+    this.physics = null;
+    this.assets.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+}

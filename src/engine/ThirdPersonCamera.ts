@@ -31,6 +31,7 @@ export class ThirdPersonCamera {
   private desiredDistance: number;
   private currentDistance: number;
   private readonly smoothPivot = new THREE.Vector3();
+  private readonly lookAtScratch = new THREE.Vector3();
   private initialized = false;
 
   constructor(
@@ -53,7 +54,7 @@ export class ThirdPersonCamera {
   }
 
   setAngles(yaw: number, pitch: number): void {
-    const clampedPitch = THREE.MathUtils.clamp(pitch, -0.15, 1.15);
+    const clampedPitch = THREE.MathUtils.clamp(pitch, -1.05, 1.2);
     this.yaw = yaw;
     this.pitch = clampedPitch;
     this.targetYaw = yaw;
@@ -70,7 +71,7 @@ export class ThirdPersonCamera {
     const pitchSens = input.isPointerLocked ? 0.0023 : 0.005;
 
     this.targetYaw -= input.lookX * yawSens;
-    this.targetPitch = THREE.MathUtils.clamp(this.targetPitch + input.lookY * pitchSens, -0.12, 1.12);
+    this.targetPitch = THREE.MathUtils.clamp(this.targetPitch + input.lookY * pitchSens, -1.05, 1.2);
 
     if (dt > 0) {
       this.yaw = expDamp(this.yaw, this.targetYaw, 18, dt);
@@ -124,7 +125,14 @@ export class ThirdPersonCamera {
       allowedDistance = Math.max(0.55, hitDist - this.collisionPadding);
     }
 
-    // Retract rapidly when hitting a wall, extend smoothly when space opens up
+    // Smoothly pull in as the camera approaches the floor when looking high upward
+    const minCamY = Math.max(0.25, targetFeetPosition.y + 0.25);
+    if (dirY < -0.02) {
+      const maxBeforeFloor = (this.smoothPivot.y - minCamY) / -dirY;
+      allowedDistance = Math.min(allowedDistance, Math.max(0.55, maxBeforeFloor));
+    }
+
+    // Retract rapidly when hitting a wall/floor, extend smoothly when space opens up
     if (dt > 0) {
       const distLambda = allowedDistance < this.currentDistance ? 26 : 8;
       this.currentDistance = expDamp(this.currentDistance, allowedDistance, distLambda, dt);
@@ -132,11 +140,14 @@ export class ThirdPersonCamera {
       this.currentDistance = allowedDistance;
     }
 
-    this.camera.position.set(
-      this.smoothPivot.x + dirX * this.currentDistance,
-      Math.max(0.25, this.smoothPivot.y + dirY * this.currentDistance),
-      this.smoothPivot.z + dirZ * this.currentDistance,
-    );
-    this.camera.lookAt(this.smoothPivot);
+    const camX = this.smoothPivot.x + dirX * this.currentDistance;
+    const camY = Math.max(minCamY, this.smoothPivot.y + dirY * this.currentDistance);
+    const camZ = this.smoothPivot.z + dirZ * this.currentDistance;
+    this.camera.position.set(camX, camY, camZ);
+
+    // Look along -dir from the clamped camera position so steep upward angles
+    // are preserved instead of being forced back down when the camera touches the floor
+    this.lookAtScratch.set(camX - dirX * 10, camY - dirY * 10, camZ - dirZ * 10);
+    this.camera.lookAt(this.lookAtScratch);
   }
 }

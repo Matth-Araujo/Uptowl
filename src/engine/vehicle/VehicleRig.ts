@@ -351,14 +351,14 @@ export class VehicleRig {
     }
 
     // Soft underbody + 4 subtle wheel contact shadows (shared radial texture)
-    const bodyShadow = createContactShadowMesh(w * 1.24, l * 1.16, 0.58);
-    bodyShadow.position.set(0, 0.014, 0);
+    const bodyShadow = createContactShadowMesh(w * 1.24, l * 1.16, 0.6);
+    bodyShadow.position.set(0, 0.032, 0);
     this.contactShadowGroup.add(bodyShadow);
     this.contactShadowMaterials.push(bodyShadow.material as THREE.MeshBasicMaterial);
 
     for (const [wx, wz] of wheelCoords) {
-      const wheelShadow = createContactShadowMesh(0.56, wheelRadius * 2.1, 0.42);
-      wheelShadow.position.set(wx, 0.016, wz);
+      const wheelShadow = createContactShadowMesh(0.56, wheelRadius * 2.1, 0.44);
+      wheelShadow.position.set(wx, 0.034, wz);
       this.contactShadowGroup.add(wheelShadow);
       this.contactShadowMaterials.push(wheelShadow.material as THREE.MeshBasicMaterial);
     }

@@ -30,6 +30,9 @@ describe('Phase 6 polish: graphics presets & AudioManager safety', () => {
     expect(low.maxPixelRatio).toBeLessThan(med.maxPixelRatio);
     expect(med.maxPixelRatio).toBeLessThan(high.maxPixelRatio);
     expect(high.bloomStrength).toBeGreaterThan(med.bloomStrength);
+    // Keep bloom threshold above 1.0 in HDR so sunlit surfaces never blow out white
+    expect(med.bloomThreshold).toBeGreaterThan(1.0);
+    expect(high.bloomThreshold).toBeGreaterThan(1.0);
   });
 
   it('handles AudioManager volume, mute and procedural SFX safely in headless environments', () => {

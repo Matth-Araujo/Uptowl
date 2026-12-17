@@ -207,8 +207,8 @@ export class CharacterRig {
       metalness: 0.25,
     });
 
-    this.contactShadow = createContactShadowMesh(0.76, 0.68, 0.5);
-    this.contactShadow.position.y = 0.016;
+    this.contactShadow = createContactShadowMesh(0.76, 0.68, 0.52);
+    this.contactShadow.position.y = 0.032;
     this.root.add(this.contactShadow);
 
     this.buildProceduralRig();
@@ -994,7 +994,7 @@ export class CharacterRig {
   updateContactShadow(heightAboveGround: number): void {
     const h = Math.max(0, heightAboveGround);
     const scaleY = this.root.scale.y || 1;
-    this.contactShadow.position.y = (-h + 0.016) / scaleY;
+    this.contactShadow.position.y = (-h + 0.032) / scaleY;
     const fade = Math.max(0.1, 1 - h * 0.45);
     const spread = 1 + h * 0.25;
     this.contactShadow.scale.set(0.76 * spread, 0.68 * spread, 1);

@@ -22,6 +22,76 @@ interface LoadedChunk {
   lodTier: LodTier;
 }
 
+function createTiledSidewalkTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#8b95a3';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle deterministic concrete grain
+  for (let i = 0; i < 1200; i++) {
+    const x = (i * 73) % size;
+    const y = (i * 151 + Math.floor(i / 4)) % size;
+    const shade = 124 + ((i * 29) % 28);
+    ctx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 10})`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Concrete paver seam lines (2x2 slabs per tile)
+  ctx.strokeStyle = 'rgba(51, 65, 85, 0.32)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, size - 2, size - 2);
+  ctx.beginPath();
+  ctx.moveTo(size / 2, 0);
+  ctx.lineTo(size / 2, size);
+  ctx.moveTo(0, size / 2);
+  ctx.lineTo(size, size / 2);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(36, 36);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createTiledAsphaltTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#27303f';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 1600; i++) {
+    const x = (i * 97) % size;
+    const y = (i * 193 + Math.floor(i / 3)) % size;
+    const shade = 30 + ((i * 37) % 24);
+    ctx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 10})`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 28);
+  tex.anisotropy = 4;
+  return tex;
+}
+
 /**
  * Streams 120m x 120m city chunks in/out around the player with InstancedMesh
  * for buildings, trees and streetlights, plus 3-tier distance LOD and Rapier colliders.
@@ -42,9 +112,21 @@ export class CityChunkManager {
   private readonly roadStripGeo = new THREE.PlaneGeometry(CITY_ROAD_WIDTH, CITY_CHUNK_SIZE);
   private readonly laneDashGeo = new THREE.PlaneGeometry(0.35, 4.2);
 
-  private readonly groundMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.85 });
-  private readonly parkGroundMat = new THREE.MeshStandardMaterial({ color: '#4d7c4f', roughness: 0.92 });
-  private readonly roadMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.78 });
+  private readonly sidewalkTex = createTiledSidewalkTexture();
+  private readonly asphaltTex = createTiledAsphaltTexture();
+  private readonly groundMat = new THREE.MeshStandardMaterial({
+    color: this.sidewalkTex ? '#ffffff' : '#8b95a3',
+    map: this.sidewalkTex,
+    roughness: 0.92,
+    metalness: 0.02,
+  });
+  private readonly parkGroundMat = new THREE.MeshStandardMaterial({ color: '#4d7c4f', roughness: 0.94 });
+  private readonly roadMat = new THREE.MeshStandardMaterial({
+    color: this.asphaltTex ? '#ffffff' : '#27303f',
+    map: this.asphaltTex,
+    roughness: 0.88,
+    metalness: 0.04,
+  });
   private readonly laneMarkMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
   private readonly buildingMat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
@@ -63,7 +145,7 @@ export class CityChunkManager {
     roughness: 0.2,
   });
   private readonly trunkMat = new THREE.MeshStandardMaterial({ color: '#78512f', roughness: 0.9 });
-  private readonly canopyMat = new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.82 });
+  private readonly canopyMat = new THREE.MeshStandardMaterial({ color: '#2f855a', roughness: 0.84 });
   private readonly poleMat = new THREE.MeshStandardMaterial({
     color: '#334155',
     roughness: 0.4,
@@ -335,8 +417,10 @@ export class CityChunkManager {
     this.laneDashGeo.dispose();
 
     this.groundMat.dispose();
+    this.sidewalkTex?.dispose();
     this.parkGroundMat.dispose();
     this.roadMat.dispose();
+    this.asphaltTex?.dispose();
     this.laneMarkMat.dispose();
     this.buildingMat.dispose();
     this.roofTrimMat.dispose();

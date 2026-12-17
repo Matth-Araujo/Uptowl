@@ -64,6 +64,7 @@ export class CityScene implements SceneController {
   private chaseManualLookCooldown = 0;
   private readonly chaseCamLookTarget = new THREE.Vector3();
   private readonly chasePivotScratch = new THREE.Vector3();
+  private readonly chaseLookAtScratch = new THREE.Vector3();
 
   private sunLight: THREE.DirectionalLight | null = null;
   private hemiLight: THREE.HemisphereLight | null = null;
@@ -152,7 +153,7 @@ export class CityScene implements SceneController {
   }
 
   private setupLighting(): void {
-    const hemi = new THREE.HemisphereLight('#e0f2fe', '#334155', 0.9);
+    const hemi = new THREE.HemisphereLight('#dbeafe', '#64748b', 0.9);
     this.scene.add(hemi);
     this.hemiLight = hemi;
 
@@ -365,7 +366,9 @@ export class CityScene implements SceneController {
     }
 
     if (this.hemiLight) {
-      this.hemiLight.intensity = atmo.hemiIntensity;
+      // Compensate when IBL environment is disabled ('low' preset) so shadows are never crushed black
+      const preset = getGraphicsPreset(store.graphicsQuality);
+      this.hemiLight.intensity = atmo.hemiIntensity * (preset.environmentEnabled ? 1.0 : 1.55);
     }
 
     // Sync vehicle visuals from Rapier DynamicRayCastVehicleController
@@ -488,8 +491,8 @@ export class CityScene implements SceneController {
       this.chaseCamTargetYaw -= input.lookX * yawSens;
       this.chaseCamTargetPitch = THREE.MathUtils.clamp(
         this.chaseCamTargetPitch + input.lookY * pitchSens,
-        0.1,
-        0.85,
+        -0.55,
+        0.9,
       );
       this.chaseManualLookCooldown = 1.25;
     } else {
@@ -550,12 +553,12 @@ export class CityScene implements SceneController {
       this.chaseCamCurrentDistance = desiredDist;
     }
 
-    this.camera.position.set(
-      this.chaseCamLookTarget.x + dirX * this.chaseCamCurrentDistance,
-      Math.max(0.8, this.chaseCamLookTarget.y + dirY * this.chaseCamCurrentDistance),
-      this.chaseCamLookTarget.z + dirZ * this.chaseCamCurrentDistance,
-    );
-    this.camera.lookAt(this.chaseCamLookTarget);
+    const camX = this.chaseCamLookTarget.x + dirX * this.chaseCamCurrentDistance;
+    const camY = Math.max(0.55, this.chaseCamLookTarget.y + dirY * this.chaseCamCurrentDistance);
+    const camZ = this.chaseCamLookTarget.z + dirZ * this.chaseCamCurrentDistance;
+    this.camera.position.set(camX, camY, camZ);
+    this.chaseLookAtScratch.set(camX - dirX * 10, camY - dirY * 10, camZ - dirZ * 10);
+    this.camera.lookAt(this.chaseLookAtScratch);
   }
 
   private updateLocationHud(playerX: number, playerZ: number): void {

@@ -65,6 +65,8 @@ export class GameEngine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // Manage info.reset manually so EffectComposer passes report total scene draw calls & triangles
+    this.renderer.info.autoReset = false;
 
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -284,6 +286,7 @@ export class GameEngine {
       const minuteOfDay = useGameStore.getState().clock.minuteOfDay;
       this.activeScene.update(isPaused ? 0 : dt, inputState, minuteOfDay);
 
+      this.renderer.info.reset();
       if (this.composer && this.renderPass) {
         this.composer.render();
       } else {

@@ -355,7 +355,7 @@ export function GameHUD({
                 <button
                   type="button"
                   onClick={exitInteriorToCity}
-                  className="flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/20 px-3.5 py-2 text-xs font-semibold text-sky-100 shadow-lg backdrop-blur-md transition hover:bg-sky-500/30"
+                  className="flex items-center gap-1.5 rounded-xl border border-sky-400/45 bg-slate-950/80 px-3.5 py-2 text-xs font-semibold text-sky-200 shadow-lg backdrop-blur-md transition hover:bg-slate-900"
                 >
                   <DoorOpen className="h-4 w-4 text-sky-300" />
                   Sair para a Cidade
@@ -374,7 +374,7 @@ export function GameHUD({
                 <button
                   type="button"
                   onClick={() => onSwitchScene('garage')}
-                  className="flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/20 px-3.5 py-2 text-xs font-semibold text-amber-100 shadow-lg backdrop-blur-md transition hover:bg-amber-500/30"
+                  className="flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-slate-950/80 px-3.5 py-2 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-md transition hover:bg-slate-900"
                 >
                   <Car className="h-4 w-4 text-amber-300" />
                   Garagem
@@ -390,7 +390,7 @@ export function GameHUD({
                 <button
                   type="button"
                   onClick={() => onSwitchScene('penthouse')}
-                  className="flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/20 px-3.5 py-2 text-xs font-semibold text-sky-100 shadow-lg backdrop-blur-md transition hover:bg-sky-500/30"
+                  className="flex items-center gap-1.5 rounded-xl border border-sky-400/45 bg-slate-950/80 px-3.5 py-2 text-xs font-semibold text-sky-200 shadow-lg backdrop-blur-md transition hover:bg-slate-900"
                 >
                   <Home className="h-4 w-4 text-sky-300" />
                   Cobertura
@@ -428,7 +428,7 @@ export function GameHUD({
             <button
               type="button"
               onClick={() => setContactsModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-pink-400/35 bg-pink-500/20 px-3.5 py-2 text-xs font-semibold text-pink-100 shadow-lg backdrop-blur-md transition hover:bg-pink-500/30"
+              className="flex items-center gap-1.5 rounded-xl border border-pink-400/45 bg-slate-950/80 px-3.5 py-2 text-xs font-semibold text-pink-200 shadow-lg backdrop-blur-md transition hover:bg-slate-900"
             >
               <Heart className="h-4 w-4 text-pink-400" />
               Contatos

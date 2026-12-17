@@ -1,4 +1,4 @@
-# Uptowl
+# Uptown
 
 Jogo de **simulação de vida 3D em terceira pessoa**, com visual estilizado semi-realista inspirado em **The Sims** e **GTA 6**, rodando diretamente no navegador com **Three.js**, **Rapier3D**, **React**, **Tailwind CSS**, **Zustand**, **Dexie (IndexedDB)** e **Howler.js**.
 
@@ -42,8 +42,8 @@ Para rodar o jogo localmente, você precisa de:
 
 1. **Clone o repositório:**
    ```bash
-   git clone https://github.com/Matth-Araujo/Uptowl.git
-   cd Uptowl
+   git clone https://github.com/Matth-Araujo/Uptown.git
+   cd Uptown
    ```
 
 2. **Instale as dependências:**

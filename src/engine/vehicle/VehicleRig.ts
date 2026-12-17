@@ -440,12 +440,16 @@ export class VehicleRig {
     wheelSpinRad: number,
     braking: boolean,
     nightLightsFactor: number,
+    wheelLocalYs?: readonly number[],
   ): void {
     for (let i = 0; i < this.wheelSteerPivots.length; i++) {
       const pivot = this.wheelSteerPivots[i]!;
       const spin = this.wheelSpinMeshes[i]!;
       if (i < 2) {
         pivot.rotation.y = steerAngle;
+      }
+      if (wheelLocalYs && wheelLocalYs[i] !== undefined) {
+        pivot.position.y = wheelLocalYs[i]!;
       }
       spin.rotation.x = wheelSpinRad;
     }

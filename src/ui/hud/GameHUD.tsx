@@ -333,7 +333,7 @@ export function GameHUD({
               <div className="h-6 w-px bg-white/15" />
               <div className="text-[11px] text-slate-300">
                 <span className="font-semibold text-sky-300">WASD</span> Dirigir ·{' '}
-                <span className="font-semibold text-sky-300">Espaço</span> Freio ·{' '}
+                <span className="font-semibold text-sky-300">Espaço</span> Drift/Freio ·{' '}
                 <span className="font-semibold text-sky-300">R</span> Endireitar ·{' '}
                 <span className="font-semibold text-sky-300">F</span> Sair
               </div>

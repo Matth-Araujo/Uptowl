@@ -17,7 +17,7 @@
 - [x] **Passo 0 — Auditoria da Engine** (Concluído)
 - [x] **Etapa 1 — Iluminação e Câmera** (Concluída — tags `v2-etapa-1` / `v2-etapa-1.1`)
 - [x] **Etapa 2 — Prova de Conceito de Personagem `.glb` (1 personagem)** (Concluída — tag `v2-etapa-2`)
-- [ ] **Etapa 3 — Física do Carro e Trânsito com Colisão Próxima**
+- [x] **Etapa 3 — Física do Carro e Trânsito com Colisão Próxima** (Concluída — tag `v2-etapa-3`)
 - [ ] **Etapa 4 — Escala de NPCs, Minimapa, Modo Foto, Visita à Cobertura e Necessidades**
 
 ---
@@ -78,6 +78,10 @@
   - **Roupa encaixada no esqueleto:** Como o pack base gratuito não traz roupas separadas, `scripts/prepare-poc-avatar.mjs` gera 3 primitivas `SkinnedMesh` embutidas no próprio `poc_avatar.glb` (camiseta, calça e tênis) acompanhando os 65 ossos, deformando junto com `weight`/`muscle` e trocando de cor ao vivo no criador (substituindo o antigo cilindro rígido).
   - **Decoders & Mixamo:** `AssetManager` registra `MeshoptDecoder` (embutido), `DRACOLoader` e `KTX2Loader` (servidos localmente de `public/decoders/`, sem `draco_encoder.js` e sem CDN). `public/assets/mixamo/` e `raw-assets/` bloqueados no `.gitignore`. *(Nota: as texturas da PoC usam JPEG/PNG otimizados pois `toktx` não está instalado localmente; `KTX2Loader` já está pronto para texturas KTX2 futuras.)*
   - **Animações & Criador:** `avatarAnimation.ts` (máquina de estados com histerese, duração de *crossfade*, casador de clipes e classificador de slots) + botões de preview de pose (`Idle | Andar | Correr | Pular`) no `CharacterCreatorUI.tsx`.
+- **V2 — Etapa 3 (Física do Carro e Trânsito com Colisão Próxima):**
+  - **Lógica pura (`src/simulation/vehiclePhysics.ts`):** Curva de torque (`1.28×` na arrancada até `0` na velocidade máxima), correção do bug de `2× engineForce` (divisão AWD traseira somando exatamente `1.0×` entre as 4 rodas), tuning por carroceria (`sedan`, `hatch`, `coupe`, `convertible`, `suv`, `supercar`), barras estabilizadoras (*anti-roll*), aderência dinâmica de drift e seletor dos carros de trânsito próximos.
+  - **Direção calibrada (`VehicleController.ts` + `VehicleRig.ts`):** Massa exata via `setMass`, `angularDamping` reduzido (`2.8 → ~0.95–1.15`) com barras *anti-roll* dianteira/traseira para inclinação natural nas curvas sem capotar, freio de mão (`Espaço`) atuando **somente nas rodas traseiras** com queda/recuperação suave de aderência lateral e leve assistência de contra-esterço para teclado, além de curso visual da suspensão lido de `wheelSuspensionLength(i)`.
+  - **Trânsito com colisão real próxima (`CityTrafficSystem.ts` + `CityScene.ts`):** Pool fixo de **8 corpos `kinematicPositionBased`** no Rapier (sem criar/destruir corpos a 60 FPS), alocados apenas aos carros mais próximos dentro de `55m` (os livres ficam estacionados em `y = -120`). Simulação e sincronização movidas para `fixedUpdate` (60 Hz) com trava anti-esmagamento (`stopTimer` de `2.0s` ao encostar/quase encostar no jogador ou no carro parado).
 
 ---
 

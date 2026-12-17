@@ -18,7 +18,7 @@
 - [x] **Etapa 1 — Iluminação e Câmera** (Concluída — tags `v2-etapa-1` / `v2-etapa-1.1`)
 - [x] **Etapa 2 — Prova de Conceito de Personagem `.glb` (1 personagem)** (Concluída — tag `v2-etapa-2`)
 - [x] **Etapa 3 — Física do Carro e Trânsito com Colisão Próxima** (Concluída — tag `v2-etapa-3`)
-- [ ] **Etapa 4 — Escala de NPCs, Minimapa, Modo Foto, Visita à Cobertura e Necessidades**
+- [x] **Etapa 4 — Escala de NPCs, Minimapa, Modo Foto, Visita à Cobertura e Necessidades** (Concluída — tag `v2-etapa-4`)
 
 ---
 
@@ -82,6 +82,12 @@
   - **Lógica pura (`src/simulation/vehiclePhysics.ts`):** Curva de torque (`1.28×` na arrancada até `0` na velocidade máxima), correção do bug de `2× engineForce` (divisão AWD traseira somando exatamente `1.0×` entre as 4 rodas), tuning por carroceria (`sedan`, `hatch`, `coupe`, `convertible`, `suv`, `supercar`), barras estabilizadoras (*anti-roll*), aderência dinâmica de drift e seletor dos carros de trânsito próximos.
   - **Direção calibrada (`VehicleController.ts` + `VehicleRig.ts`):** Massa exata via `setMass`, `angularDamping` reduzido (`2.8 → ~0.95–1.15`) com barras *anti-roll* dianteira/traseira para inclinação natural nas curvas sem capotar, freio de mão (`Espaço`) atuando **somente nas rodas traseiras** com queda/recuperação suave de aderência lateral e leve assistência de contra-esterço para teclado, além de curso visual da suspensão lido de `wheelSuspensionLength(i)`.
   - **Trânsito com colisão real próxima (`CityTrafficSystem.ts` + `CityScene.ts`):** Pool fixo de **8 corpos `kinematicPositionBased`** no Rapier (sem criar/destruir corpos a 60 FPS), alocados apenas aos carros mais próximos dentro de `55m` (os livres ficam estacionados em `y = -120`). Simulação e sincronização movidas para `fixedUpdate` (60 Hz) com trava anti-esmagamento (`stopTimer` de `2.0s` ao encostar/quase encostar no jogador ou no carro parado).
+- **V2 — Etapa 4 (Escala e Extras):**
+  - **Avatar masculino & 20 NPCs animados com LOD (`assetManifest.ts`, `CityNPCManager.ts`, `InteriorScene.ts`):** Gerados `poc_avatar_male.glb` (`535 KB`) e `poc_hair_male.glb` (`120 KB`, `Hair_SimpleParted`) com *morph targets* sintéticos `weight`/`muscle` e 4 roupas com *skinning* real, compartilhando `poc_animations.glb` (`187 KB`). Todos os 20 NPCs românticos (10 mulheres + 10 homens) carregam as malhas cacheadas com **LOD em 3 níveis**: `< 38m` `AnimationMixer` completo (60 FPS); `38–85m` `AnimationMixer` reduzido (~8 Hz escalonado); `85–165m` proxy `InstancedMesh` em **1 draw call**. Os 60 pedestres de fundo permanecem em `InstancedMesh` (3 draw calls).
+  - **Minimapa / Radar (`minimap.ts`, `Minimap.tsx`, `Engine.ts`, `CityScene.ts`):** Radar circular estilo GTA desenhado imperativamente em `<canvas>` via `ref` a **10 Hz** (zero re-renders no React / zero dados de posição no Zustand), exibindo malha de avenidas, 8 locais (com clamp na borda quando fora do raio), NPCs próximos, carro estacionado e seta direcional do jogador.
+  - **Modo Foto (`P` ou botão na HUD — `Engine.ts`, `PhotoModeUI.tsx`, `InputManager.ts`):** Congela física/simulação, oculta HUD e `DebugOverlay`, libera câmera orbital livre (arrastar mouse, `WASD`, `Q/E` altura, `Shift` rápido, scroll zoom) em Cidade, Cobertura e Interiores, com slider de `FOV` (`28°–90°`), botão `Ocultar [H]` e captura `PNG` sem ativar `preserveDrawingBuffer`.
+  - **Convidar romance para a cobertura (`relationship.ts`, `useGameStore.ts`, `DialogueModalUI.tsx`, `PenthouseScene.ts`):** `evaluatePenthouseInvite` (desbloqueado com afinidade `≥ 35` ou estágio *Paquera/Namorando*). Ao aceitar, o NPC aparece na sala da Cobertura (com `.glb` animado, virando-se para o jogador, `[E]` para conversar, ocultado da cidade enquanto visita) e pode ser dispensado pela HUD ou diálogo.
+  - **Necessidades & Save v2 (`needs.ts`, `types/game.ts`, `saveSchema.ts`, `migrations.ts`, `GameHUD.tsx`):** `PlayerNeeds` expandido para `energy`, `hunger`, `social`, `fun` (mantendo `mood` para compatibilidade legada), `CURRENT_SAVE_VERSION` elevado para **`2`** com migração automática `v0 → v1 → v2` (inicializando `social`/`fun` a partir do `mood` antigo). Interações sociais e encontros recarregam `social` e `fun`.
 
 ---
 
@@ -90,7 +96,7 @@
 |---|---|---|---|
 | `avatar.base_female` (`poc_avatar.glb`, `poc_hair.glb`) | Quaternius — Universal Base Characters (Standard) | **CC0 1.0 Universal** | **PoC / teste (não é arte final)**. URLs e texto original em `public/assets/avatars/LICENSE-QUATERNIUS.txt`. Morphs `weight`/`muscle` são **sintéticos**. |
 | `poc_animations.glb` (`Idle/Walk/Sprint/Jump`) | Quaternius — Universal Animation Library (Standard) | **CC0 1.0 Universal** | 4 clipes sem *root motion* extraídos de `UAL1_Standard.glb` e comprimidos com Meshopt. |
-| `avatar.base_male` | Procedural (in-engine) | MIT | Mantido procedural na Etapa 2 (PoC de apenas 1 personagem). |
+| `avatar.base_male` (`poc_avatar_male.glb`, `poc_hair_male.glb`) | Quaternius — Universal Base Characters (Standard) | **CC0 1.0 Universal** | `Superhero_Male_FullBody` + `Hair_SimpleParted` comprimidos com Meshopt (**não é arte final**; morphs `weight`/`muscle` são **sintéticos**). |
 | `furniture.*` (26 itens) | Procedural (in-engine) | MIT | Registrados em `ASSET_MANIFEST` (prontos para `.glb` Kenney/Quaternius CC0) |
 | `vehicle.*` (6 modelos) | Procedural (in-engine) | MIT | Registrados em `ASSET_MANIFEST` (prontos para `.glb` Kenney/Quaternius CC0) |
 | Cidade, interiores, trânsito e pedestres | Procedural / InstancedMesh | MIT | Arquitetura pronta para troca por `.glb` CC0 |

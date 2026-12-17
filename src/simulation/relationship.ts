@@ -169,6 +169,46 @@ export function canAskToDateOfficially(rel: NPCRelationshipState): boolean {
   return rel.stage !== 'dating' && rel.affinity >= 65;
 }
 
+export interface PenthouseInviteOutcome {
+  accepted: boolean;
+  affinityDelta: number;
+  socialDelta: number;
+  funDelta: number;
+  narrative: string;
+}
+
+export const PENTHOUSE_INVITE_MIN_AFFINITY = 35;
+
+/**
+ * Evaluates whether an NPC accepts an invitation to visit the player's penthouse.
+ * Unlocked once affinity reaches >= 35 (close friend) or crush/dating stage.
+ */
+export function evaluatePenthouseInvite(
+  npc: NPCDefinition,
+  rel: NPCRelationshipState,
+): PenthouseInviteOutcome {
+  if (rel.affinity < PENTHOUSE_INVITE_MIN_AFFINITY && !isStageAtLeast(rel.stage, 'crush')) {
+    return {
+      accepted: false,
+      affinityDelta: 0,
+      socialDelta: 0,
+      funDelta: 0,
+      narrative: `${npc.name} sorriu: "Adoraria conhecer sua cobertura um dia, mas vamos nos aproximar um pouco mais primeiro!" (Precisa de afinidade ≥ ${PENTHOUSE_INVITE_MIN_AFFINITY})`,
+    };
+  }
+
+  const isRomantic = isStageAtLeast(rel.stage, 'crush');
+  return {
+    accepted: true,
+    affinityDelta: isRomantic ? 12 : 8,
+    socialDelta: 22,
+    funDelta: 18,
+    narrative: isRomantic
+      ? `"Com certeza! A vista da sua cobertura é incrível — te encontro lá em cima agora mesmo." ❤️`
+      : `"Topo sim! Vai ser ótimo relaxar um pouco na sua cobertura."`,
+  };
+}
+
 export function canTriggerSpecialEvent(
   npc: NPCDefinition,
   rel: NPCRelationshipState,

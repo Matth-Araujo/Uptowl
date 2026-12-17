@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Gift,
   Heart,
+  Home,
   MessageCircle,
   Sparkles,
   Star,
@@ -38,11 +39,14 @@ export function DialogueModalUI() {
   const activeNpcId = useGameStore((s) => s.activeDialogueNpcId);
   const relationships = useGameStore((s) => s.relationships);
   const inventory = useGameStore((s) => s.inventory);
+  const penthouseGuestNpcId = useGameStore((s) => s.penthouseGuestNpcId);
 
   const closeDialogue = useGameStore((s) => s.closeNpcDialogue);
   const chooseNpcDialogue = useGameStore((s) => s.chooseNpcDialogue);
   const giveGiftToNpc = useGameStore((s) => s.giveGiftToNpc);
   const inviteNpcOnDate = useGameStore((s) => s.inviteNpcOnDate);
+  const inviteNpcToPenthouse = useGameStore((s) => s.inviteNpcToPenthouse);
+  const dismissPenthouseGuest = useGameStore((s) => s.dismissPenthouseGuest);
   const confessRomanceToNpc = useGameStore((s) => s.confessRomanceToNpc);
   const completeSpecialEventChoice = useGameStore((s) => s.completeSpecialEventChoice);
   const advanceNpcQuest = useGameStore((s) => s.advanceNpcQuest);
@@ -99,6 +103,18 @@ export function DialogueModalUI() {
     if (res) {
       setLastReply(res.narrative);
       setLastDelta(res.affinityDelta);
+    }
+  };
+
+  const handleInvitePenthouse = () => {
+    const res = inviteNpcToPenthouse(npc.id);
+    if (res && !res.accepted) {
+      setLastReply(res.narrative);
+      setLastDelta(0);
+    } else if (res?.accepted) {
+      setLastReply(null);
+      setLastDelta(null);
+      setTab('talk');
     }
   };
 
@@ -276,6 +292,28 @@ export function DialogueModalUI() {
                 </button>
               ))}
 
+              {penthouseGuestNpcId === npc.id ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissPenthouseGuest();
+                    handleClose();
+                  }}
+                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-500/40 bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700"
+                >
+                  <Home className="h-4 w-4 text-slate-300" />
+                  Encerrar visita na cobertura
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleInvitePenthouse}
+                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-2xl border border-sky-400/40 bg-sky-500/20 px-4 py-2.5 text-xs font-bold text-sky-100 transition hover:bg-sky-500/30"
+                >
+                  <Home className="h-4 w-4 text-sky-300" />
+                  Convidar {npc.name} para a Cobertura (afinidade ≥ 35)
+                </button>
+              )}
               {canConfess && (
                 <button
                   type="button"
@@ -361,6 +399,28 @@ export function DialogueModalUI() {
                   );
                 })}
               </div>
+              {penthouseGuestNpcId === npc.id ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissPenthouseGuest();
+                    handleClose();
+                  }}
+                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-500/40 bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700"
+                >
+                  <Home className="h-4 w-4 text-slate-300" />
+                  Encerrar visita na cobertura
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleInvitePenthouse}
+                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-2xl border border-sky-400/40 bg-sky-500/20 px-4 py-2.5 text-xs font-bold text-sky-100 transition hover:bg-sky-500/30"
+                >
+                  <Home className="h-4 w-4 text-sky-300" />
+                  Convidar {npc.name} para a Cobertura (afinidade ≥ 35)
+                </button>
+              )}
               {canConfess && (
                 <button
                   type="button"

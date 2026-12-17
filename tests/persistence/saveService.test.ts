@@ -18,7 +18,7 @@ describe('persistence: migrations & IndexedDB SaveService', () => {
     await db.delete();
   });
 
-  it('migrates a legacy v0 save payload to v1 with safe defaults', () => {
+  it('migrates a legacy v0 save payload to v2 with safe defaults', () => {
     const legacyRaw = {
       slotId: 'legacy-1',
       player: {
@@ -38,7 +38,30 @@ describe('persistence: migrations & IndexedDB SaveService', () => {
     expect(migrated.clock.day).toBe(4);
     expect(migrated.penthouse.furniture).toEqual([]);
     expect(migrated.relationships).toEqual({});
+    expect(migrated.player.needs.social).toBeDefined();
+    expect(migrated.player.needs.fun).toBeDefined();
     expect(migrated.player.appearance.morphTargets).toBeDefined();
+  });
+
+  it('migrates a v1 save without social/fun needs by seeding them from legacy mood', () => {
+    const v1Raw = {
+      schemaVersion: 1,
+      slotId: 'v1-slot',
+      slotName: 'Save V1',
+      player: {
+        name: 'Alex',
+        money: 40000,
+        needs: { energy: 70, hunger: 60, mood: 88 },
+      },
+    };
+
+    const migrated = migrateSaveData(v1Raw);
+    expect(migrated.schemaVersion).toBe(2);
+    expect(migrated.player.needs.energy).toBe(70);
+    expect(migrated.player.needs.hunger).toBe(60);
+    expect(migrated.player.needs.social).toBe(88);
+    expect(migrated.player.needs.fun).toBe(88);
+    expect(migrated.player.needs.mood).toBe(88);
   });
 
   it('rejects save payloads from unsupported future schema versions', () => {

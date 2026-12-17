@@ -11,7 +11,7 @@ function isRecord(value: unknown): value is UnknownRecord {
  * Migrates a legacy v0 save (e.g. early prototype or partial payload without schemaVersion)
  * into the canonical v1 SaveData format, filling any missing fields safely from defaults.
  */
-function migrateV0ToV1(raw: UnknownRecord): SaveData {
+function migrateV0ToV2Base(raw: UnknownRecord): SaveData {
   const slotId = typeof raw.slotId === 'string' && raw.slotId.trim() ? raw.slotId : 'slot-1';
   const slotName =
     typeof raw.slotName === 'string' && raw.slotName.trim() ? raw.slotName : 'Save Migrado';
@@ -25,7 +25,7 @@ function migrateV0ToV1(raw: UnknownRecord): SaveData {
 
   return {
     ...base,
-    schemaVersion: 1,
+    schemaVersion: CURRENT_SAVE_VERSION,
     savedAt: typeof raw.savedAt === 'string' ? raw.savedAt : base.savedAt,
     playtimeSeconds:
       typeof raw.playtimeSeconds === 'number' && Number.isFinite(raw.playtimeSeconds)
@@ -59,20 +59,31 @@ function migrateV0ToV1(raw: UnknownRecord): SaveData {
             },
           }
         : base.player.appearance,
-      needs: {
-        energy:
-          typeof rawNeeds.energy === 'number' && Number.isFinite(rawNeeds.energy)
-            ? rawNeeds.energy
-            : base.player.needs.energy,
-        hunger:
-          typeof rawNeeds.hunger === 'number' && Number.isFinite(rawNeeds.hunger)
-            ? rawNeeds.hunger
-            : base.player.needs.hunger,
-        mood:
+      needs: (() => {
+        const mood =
           typeof rawNeeds.mood === 'number' && Number.isFinite(rawNeeds.mood)
             ? rawNeeds.mood
-            : base.player.needs.mood,
-      },
+            : base.player.needs.mood;
+        return {
+          energy:
+            typeof rawNeeds.energy === 'number' && Number.isFinite(rawNeeds.energy)
+              ? rawNeeds.energy
+              : base.player.needs.energy,
+          hunger:
+            typeof rawNeeds.hunger === 'number' && Number.isFinite(rawNeeds.hunger)
+              ? rawNeeds.hunger
+              : base.player.needs.hunger,
+          social:
+            typeof rawNeeds.social === 'number' && Number.isFinite(rawNeeds.social)
+              ? rawNeeds.social
+              : mood,
+          fun:
+            typeof rawNeeds.fun === 'number' && Number.isFinite(rawNeeds.fun)
+              ? rawNeeds.fun
+              : mood,
+          mood,
+        };
+      })(),
       inventory: Array.isArray(rawPlayer.inventory)
         ? (rawPlayer.inventory as SaveData['player']['inventory'])
         : base.player.inventory,
@@ -143,13 +154,18 @@ export function migrateSaveData(raw: unknown): SaveData {
   let currentVersion = version;
 
   if (currentVersion === 0) {
-    current = migrateV0ToV1(current) as unknown as UnknownRecord;
+    current = { ...current, schemaVersion: 1 };
     currentVersion = 1;
   }
 
   if (currentVersion === 1) {
-    // Normalize V1 defensively to guard against partial imports
-    return migrateV0ToV1(current);
+    // v1 -> v2 adds social & fun needs (seeded cleanly from legacy mood when absent)
+    current = { ...migrateV0ToV2Base(current), schemaVersion: 2 } as unknown as UnknownRecord;
+    currentVersion = 2;
+  }
+
+  if (currentVersion === 2) {
+    return migrateV0ToV2Base(current);
   }
 
   throw new Error(`Versão de save não suportada: ${currentVersion}`);

@@ -3,6 +3,7 @@ import type { AssetManager } from '@/engine/AssetManager';
 import type { InputState } from '@/engine/InputManager';
 import type { PhysicsWorld } from '@/engine/PhysicsWorld';
 import type { GraphicsQuality } from '@/simulation/graphicsSettings';
+import type { MinimapSnapshot } from '@/simulation/minimap';
 import type { SceneId } from '@/types/game';
 
 export interface SceneContext {
@@ -29,4 +30,7 @@ export interface SceneController {
 
   /** Optional telemetry for streamed world chunks */
   getActiveChunkCount?(): number;
+
+  /** Optional low-frequency radar/minimap snapshot (reused object, never stored in React state) */
+  getMinimapSnapshot?(): MinimapSnapshot | null;
 }

@@ -18,6 +18,7 @@ import { RainEffect } from '@/engine/world/RainEffect';
 import { Skydome } from '@/engine/world/Skydome';
 import { computeDrivingFov, expDamp, expDampAngle } from '@/simulation/cameraMath';
 import { getGraphicsPreset, type GraphicsQuality } from '@/simulation/graphicsSettings';
+import type { MinimapSnapshot } from '@/simulation/minimap';
 import { getAtmosphereState } from '@/simulation/weather';
 import { useGameStore } from '@/store/useGameStore';
 import type { CharacterAppearance, OwnedVehicle } from '@/types/game';
@@ -65,6 +66,15 @@ export class CityScene implements SceneController {
   private readonly chaseCamLookTarget = new THREE.Vector3();
   private readonly chasePivotScratch = new THREE.Vector3();
   private readonly chaseLookAtScratch = new THREE.Vector3();
+  private readonly minimapSnapshot: MinimapSnapshot = {
+    playerX: 0,
+    playerZ: 0,
+    playerYaw: 0,
+    isDriving: false,
+    carX: null,
+    carZ: null,
+    npcs: [],
+  };
 
   private sunLight: THREE.DirectionalLight | null = null;
   private hemiLight: THREE.HemisphereLight | null = null;
@@ -96,7 +106,11 @@ export class CityScene implements SceneController {
     this.pedestrians = new CityPedestrianSystem(60);
     this.scene.add(this.pedestrians.root);
 
-    this.npcManager = new CityNPCManager(useGameStore.getState().clock.minuteOfDay);
+    this.npcManager = new CityNPCManager(
+      useGameStore.getState().clock.minuteOfDay,
+      undefined,
+      ctx.assets,
+    );
     this.scene.add(this.npcManager.root);
 
     this.rain = new RainEffect();
@@ -306,6 +320,26 @@ export class CityScene implements SceneController {
     return this.chunkManager?.getActiveChunkCount() ?? 0;
   }
 
+  getMinimapSnapshot(): MinimapSnapshot {
+    const focus = this.getActiveFocusPosition();
+    this.minimapSnapshot.playerX = focus.x;
+    this.minimapSnapshot.playerZ = focus.z;
+    this.minimapSnapshot.playerYaw = this.isDriving
+      ? (this.vehicleController?.getYaw() ?? 0)
+      : (this.charController?.getYaw() ?? 0);
+    this.minimapSnapshot.isDriving = this.isDriving;
+    if (!this.isDriving && this.vehicleController) {
+      const cp = this.vehicleController.getPosition();
+      this.minimapSnapshot.carX = cp.x;
+      this.minimapSnapshot.carZ = cp.z;
+    } else {
+      this.minimapSnapshot.carX = null;
+      this.minimapSnapshot.carZ = null;
+    }
+    this.minimapSnapshot.npcs = this.npcManager?.getMinimapDots() ?? [];
+    return this.minimapSnapshot;
+  }
+
   onGraphicsQualityChanged(quality: GraphicsQuality): void {
     const preset = getGraphicsPreset(quality);
     this.skydome?.setVisible(preset.skydomeEnabled);
@@ -441,7 +475,7 @@ export class CityScene implements SceneController {
 
     this.traffic?.update(dt, atmo.nightLightsFactor);
     this.pedestrians?.update(dt);
-    this.npcManager?.update(dt, minuteOfDay, focusPos.x, focusPos.z);
+    this.npcManager?.update(dt, minuteOfDay, focusPos.x, focusPos.z, store.penthouseGuestNpcId);
     this.rain?.update(dt, focusPos.x, focusPos.z, atmo.rainIntensity);
 
     // Continuous engine & rain audio loops (safe no-op if muted)

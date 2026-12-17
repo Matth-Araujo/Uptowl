@@ -1,6 +1,7 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { getFurnitureItem } from '@/data/furniture';
+import { getNPCById } from '@/data/npcs';
 import type { AssetManager } from '@/engine/AssetManager';
 import { CharacterRig } from '@/engine/avatar/CharacterRig';
 import { CharacterController } from '@/engine/CharacterController';
@@ -56,6 +57,9 @@ export class PenthouseScene implements SceneController {
   private physics: PhysicsWorld | null = null;
   private assets: AssetManager | null = null;
   private playerRig: CharacterRig | null = null;
+  private guestRig: CharacterRig | null = null;
+  private guestNpcId: string | null = null;
+  private readonly guestPos = new THREE.Vector3(1.5, 0, 0.2);
   private charController: CharacterController | null = null;
   private thirdPersonCam: ThirdPersonCamera | null = null;
 
@@ -165,6 +169,7 @@ export class PenthouseScene implements SceneController {
     await this.playerRig.tryAttachGlb(ctx.assets, store.appearance.gender);
 
     await this.syncFurniture(store.penthouseFurniture);
+    this.syncPenthouseGuest(store.penthouseGuestNpcId);
   }
 
   private setupLighting(): void {
@@ -624,7 +629,7 @@ export class PenthouseScene implements SceneController {
       return;
     }
 
-    if (store.buildModeActive) {
+    if (store.buildModeActive || store.activeDialogueNpcId || store.contactsModalOpen || store.inventoryModalOpen) {
       return;
     }
 
@@ -651,6 +656,16 @@ export class PenthouseScene implements SceneController {
       this.updateBuildMode(dt, input);
     } else {
       this.updateLiveMode(dt, input);
+    }
+
+    this.syncPenthouseGuest(store.penthouseGuestNpcId);
+    if (this.guestRig) {
+      const feet = this.charController?.getFeetPosition();
+      if (feet) {
+        const yaw = Math.atan2(feet.x - this.guestPos.x, feet.z - this.guestPos.z);
+        this.guestRig.root.rotation.y = yaw;
+      }
+      this.guestRig.updateAnimation(dt, 0, true);
     }
 
     this.updateDayNightLighting(minuteOfDay, dt);
@@ -682,16 +697,34 @@ export class PenthouseScene implements SceneController {
         this.updateNearbyInteraction(feetPos);
       }
 
-      if (input.interactPressed) {
+      if (input.interactPressed && !useGameStore.getState().activeDialogueNpcId) {
         const prompt = useGameStore.getState().nearbyInteraction;
         if (prompt) {
-          useGameStore.getState().interactWithFurniture(prompt.instanceId);
+          if (prompt.instanceId.startsWith('npc:')) {
+            useGameStore.getState().openNpcDialogue(prompt.instanceId.slice(4));
+          } else {
+            useGameStore.getState().interactWithFurniture(prompt.instanceId);
+          }
         }
       }
     }
   }
 
   private updateNearbyInteraction(playerFeet: THREE.Vector3): void {
+    // Prioritize visiting guest NPC when standing close
+    if (this.guestNpcId && this.guestRig) {
+      const guest = getNPCById(this.guestNpcId);
+      const guestDist = Math.hypot(this.guestPos.x - playerFeet.x, this.guestPos.z - playerFeet.z);
+      if (guest && guestDist < 2.8) {
+        useGameStore.getState().setNearbyInteraction({
+          instanceId: `npc:${guest.id}`,
+          itemName: `${guest.profession} · Visita`,
+          label: `Conversar com ${guest.name}`,
+        });
+        return;
+      }
+    }
+
     let closestId: string | null = null;
     let closestDist = 2.15;
     let closestLabel = '';
@@ -924,6 +957,27 @@ export class PenthouseScene implements SceneController {
     }
   }
 
+  private syncPenthouseGuest(nextGuestId: string | null): void {
+    if (nextGuestId === this.guestNpcId) return;
+    if (this.guestRig) {
+      this.scene.remove(this.guestRig.root);
+      this.guestRig.dispose();
+      this.guestRig = null;
+    }
+    this.guestNpcId = nextGuestId;
+    if (!nextGuestId) return;
+
+    const npc = getNPCById(nextGuestId);
+    if (!npc) return;
+    const rig = new CharacterRig(npc.appearance);
+    rig.root.position.copy(this.guestPos);
+    this.scene.add(rig.root);
+    this.guestRig = rig;
+    if (this.assets) {
+      void rig.tryAttachGlb(this.assets, npc.appearance.gender);
+    }
+  }
+
   onResize(width: number, height: number): void {
     if (height <= 0) return;
     this.camera.aspect = width / height;
@@ -933,6 +987,12 @@ export class PenthouseScene implements SceneController {
   dispose(): void {
     this.playerRig?.dispose();
     this.playerRig = null;
+    if (this.guestRig) {
+      this.scene.remove(this.guestRig.root);
+      this.guestRig.dispose();
+      this.guestRig = null;
+    }
+    this.guestNpcId = null;
     this.charController?.dispose();
     this.charController = null;
     this.skydome?.dispose();

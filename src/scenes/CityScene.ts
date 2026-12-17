@@ -90,7 +90,7 @@ export class CityScene implements SceneController {
     this.chunkManager = new CityChunkManager(ctx.physics);
     this.scene.add(this.chunkManager.root);
 
-    this.traffic = new CityTrafficSystem(24);
+    this.traffic = new CityTrafficSystem(24, ctx.physics);
     this.scene.add(this.traffic.root);
 
     this.pedestrians = new CityPedestrianSystem(60);
@@ -350,6 +350,11 @@ export class CityScene implements SceneController {
         );
       }
     }
+
+    // Advance waypoint traffic & sync kinematic collider pool for nearby cars at 60 Hz
+    const focus = this.getActiveFocusPosition();
+    const carPos = this.vehicleController?.getPosition();
+    this.traffic?.fixedUpdate(fixedDt, focus.x, focus.z, carPos?.x, carPos?.z);
   }
 
   update(dt: number, input: Readonly<InputState>, minuteOfDay: number): void {
@@ -434,7 +439,7 @@ export class CityScene implements SceneController {
       this.chunkManager?.update(focusPos.x, focusPos.z, atmo.nightLightsFactor);
     }
 
-    this.traffic?.update(dt, focusPos.x, focusPos.z, atmo.nightLightsFactor);
+    this.traffic?.update(dt, atmo.nightLightsFactor);
     this.pedestrians?.update(dt);
     this.npcManager?.update(dt, minuteOfDay, focusPos.x, focusPos.z);
     this.rain?.update(dt, focusPos.x, focusPos.z, atmo.rainIntensity);

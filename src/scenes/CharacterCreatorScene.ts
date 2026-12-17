@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import type { AssetManager } from '@/engine/AssetManager';
 import { CharacterRig } from '@/engine/avatar/CharacterRig';
 import type { InputState } from '@/engine/InputManager';
 import type { SceneContext, SceneController } from '@/engine/SceneController';
+import type { AvatarLocomotionState } from '@/simulation/avatarAnimation';
 import { useGameStore } from '@/store/useGameStore';
 import type { CharacterAppearance } from '@/types/game';
 
@@ -32,7 +34,9 @@ export class CharacterCreatorScene implements SceneController {
   public readonly scene = new THREE.Scene();
   public readonly camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.08, 60);
 
+  private assets: AssetManager | null = null;
   private rig: CharacterRig | null = null;
+  private loadedGender: CharacterAppearance['gender'] | null = null;
   private pedestalRing: THREE.Mesh | null = null;
 
   private avatarYaw = 0.22;
@@ -46,6 +50,7 @@ export class CharacterCreatorScene implements SceneController {
   private currentOffsetX = CAMERA_PRESETS.full.offsetX;
 
   async init(ctx: SceneContext): Promise<void> {
+    this.assets = ctx.assets;
     this.scene.background = new THREE.Color('#0f172a');
     this.scene.fog = new THREE.Fog('#0f172a', 8, 22);
 
@@ -53,6 +58,7 @@ export class CharacterCreatorScene implements SceneController {
     this.buildStudioStage();
 
     const appearance = useGameStore.getState().appearance;
+    this.loadedGender = appearance.gender;
     this.rig = new CharacterRig(appearance);
     this.rig.root.rotation.y = this.avatarYaw;
     this.scene.add(this.rig.root);
@@ -140,7 +146,23 @@ export class CharacterCreatorScene implements SceneController {
 
   handleAction(action: string, payload?: unknown): void {
     if (action === 'set_appearance' && payload && this.rig) {
-      this.rig.applyAppearance(payload as CharacterAppearance);
+      const nextApp = payload as CharacterAppearance;
+      const genderChanged = this.loadedGender !== null && nextApp.gender !== this.loadedGender;
+      this.loadedGender = nextApp.gender;
+      this.rig.applyAppearance(nextApp);
+      if (genderChanged && this.assets) {
+        void this.rig.tryAttachGlb(this.assets, nextApp.gender);
+      }
+    } else if (action === 'set_preview_anim' && this.rig) {
+      if (
+        payload === 'idle' ||
+        payload === 'walk' ||
+        payload === 'run' ||
+        payload === 'jump' ||
+        payload === null
+      ) {
+        this.rig.setPreviewAnimationState(payload as AvatarLocomotionState | null);
+      }
     } else if (action === 'set_camera_focus' && typeof payload === 'string') {
       if (payload === 'full' || payload === 'face' || payload === 'upper' || payload === 'shoes') {
         this.focus = payload;

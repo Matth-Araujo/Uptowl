@@ -3,3 +3,9 @@ dist
 .DS_Store
 *.local
 coverage
+
+# Raw downloaded asset packs before extraction/compression (never commit unused GBs)
+raw-assets/
+
+# Adobe Mixamo assets MUST stay out of public Git repos (Adobe Terms forbid redistributing raw files)
+public/assets/mixamo/

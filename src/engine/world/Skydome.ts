@@ -96,15 +96,19 @@ const FRAGMENT_SHADER = /* glsl */ `
       col += vec3(0.82, 0.88, 1.0) * (mHalo + mDisc) * uMoonOpacity;
     }
 
-    // Twinkling procedural stars at night
+    // Twinkling procedural stars at night (crisp soft pinpoints)
     if (uStarOpacity > 0.01 && h > 0.04) {
-      vec3 cell = floor(dir * 260.0);
+      vec3 grid = dir * 320.0;
+      vec3 cell = floor(grid);
+      vec3 local = fract(grid) - 0.5;
       float rnd = hash31(cell);
-      if (rnd > 0.9955) {
-        float brightness = smoothstep(0.9955, 0.9998, rnd);
+      if (rnd > 0.994) {
+        float dist = length(local);
+        float pinpoint = smoothstep(0.28, 0.03, dist);
+        float brightness = smoothstep(0.994, 0.9998, rnd);
         float twinkle = 0.65 + 0.35 * sin(uTime * (2.0 + fract(rnd * 97.0) * 3.0) + rnd * 628.0);
         float mask = smoothstep(0.04, 0.32, h);
-        col += vec3(0.88, 0.93, 1.0) * brightness * twinkle * mask * uStarOpacity;
+        col += vec3(0.9, 0.94, 1.0) * pinpoint * brightness * twinkle * mask * uStarOpacity;
       }
     }
 

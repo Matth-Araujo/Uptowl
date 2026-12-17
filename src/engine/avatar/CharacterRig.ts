@@ -2,7 +2,28 @@ import * as THREE from 'three';
 import type { AssetManager } from '@/engine/AssetManager';
 import { createContactShadowMesh } from '@/engine/world/ContactShadow';
 import { sanitizeAppearance } from '@/simulation/appearance';
+import {
+  classifyAvatarSlot,
+  expandMorphTargetWeights,
+  getCrossFadeDuration,
+  resolveClipNameForState,
+  resolveLocomotionState,
+  type AvatarCustomizationSlot,
+  type AvatarGlbProfile,
+  type AvatarLocomotionState,
+} from '@/simulation/avatarAnimation';
 import type { CharacterAppearance } from '@/types/game';
+
+export interface CharacterGlbDebugInfo {
+  usingGlb: boolean;
+  assetId: string | null;
+  activeState: AvatarLocomotionState;
+  mappedClips: Partial<Record<AvatarLocomotionState, string>>;
+  availableClipCount: number;
+  morphTargets: string[];
+  hasBoneHair: boolean;
+  hasBoneOutfit: boolean;
+}
 
 /**
  * Applies normalized morph weights to any Three.js hierarchy containing meshes
@@ -115,6 +136,28 @@ export class CharacterRig {
 
   private readonly contactShadow: THREE.Mesh;
   private glbModel: THREE.Object3D | null = null;
+  private glbAssetId: string | null = null;
+  private glbProfile: AvatarGlbProfile | undefined;
+  private glbMixer: THREE.AnimationMixer | null = null;
+  private readonly glbActions = new Map<AvatarLocomotionState, THREE.AnimationAction>();
+  private glbMappedClips: Partial<Record<AvatarLocomotionState, string>> = {};
+  private glbAvailableClipCount = 0;
+  private glbMorphTargetNames: string[] = [];
+  private readonly glbClonedMaterials: THREE.Material[] = [];
+  private readonly glbSlotMaterials: Record<
+    Exclude<AvatarCustomizationSlot, 'other'>,
+    THREE.MeshStandardMaterial[]
+  > = {
+    skin: [],
+    hair: [],
+    top: [],
+    bottom: [],
+    shoes: [],
+    eye: [],
+  };
+  private glbHairAttachment: THREE.Object3D | null = null;
+  private activeAnimState: AvatarLocomotionState = 'idle';
+  private forcedAnimState: AvatarLocomotionState | null = null;
   private currentAppearance: CharacterAppearance;
   private currentHairKey = '';
   private currentTopKey = '';
@@ -217,23 +260,277 @@ export class CharacterRig {
 
   /**
    * Optional hook to bind a real rigged .glb base avatar if provided in AssetManager.
-   * When a GLB is present, morph targets are applied directly to its blend shapes.
+   * Mesh-agnostic: configures AnimationMixer (Idle/Walk/Run/Jump crossfade), morph targets,
+   * semantic material slots (skin/hair/outfit/eyes), and bone-attached hair/outfit slots.
    */
   async tryAttachGlb(assets: AssetManager, gender: CharacterAppearance['gender']): Promise<boolean> {
     const assetId = gender === 'male' ? 'avatar.base_male' : 'avatar.base_female';
     const loaded = await assets.load(assetId);
     if (!loaded.fromGlb) {
+      // If switching from a GLB gender (e.g. female PoC) back to a procedural gender, restore procedural rig
+      this.detachGlb();
       return false;
+    }
+
+    this.detachGlb();
+
+    const model = loaded.object;
+    const profile = loaded.avatarProfile;
+    this.glbModel = model;
+    this.glbAssetId = assetId;
+    this.glbProfile = profile;
+
+    if (profile?.scale && profile.scale !== 1) {
+      model.scale.setScalar(profile.scale);
+    }
+    if (profile?.rotationY) {
+      model.rotation.y = profile.rotationY;
+    }
+    if (profile?.yOffset) {
+      model.position.y = profile.yOffset;
+    }
+
+    // Clone materials per rig instance so tinting skin/hair/clothes never leaks to other rigs
+    const allStandardMats: THREE.MeshStandardMaterial[] = [];
+    const morphSet = new Set<string>();
+    const materialCloneCache = new Map<THREE.Material, THREE.Material>();
+
+    const cloneMat = (orig: THREE.Material): THREE.Material => {
+      const existing = materialCloneCache.get(orig);
+      if (existing) return existing;
+      const cloned = orig.clone();
+      materialCloneCache.set(orig, cloned);
+      this.glbClonedMaterials.push(cloned);
+      return cloned;
+    };
+
+    model.traverse((node) => {
+      const mesh = node as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+        mesh.frustumCulled = false;
+      }
+
+      if (mesh.morphTargetDictionary) {
+        for (const key of Object.keys(mesh.morphTargetDictionary)) {
+          morphSet.add(key);
+        }
+      }
+
+      const rawMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const nextMats = rawMats.map((m) => (m ? cloneMat(m) : m));
+      mesh.material = Array.isArray(mesh.material) ? nextMats : (nextMats[0] ?? mesh.material);
+
+      for (const mat of nextMats) {
+        if (!mat || !(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) continue;
+        const std = mat as THREE.MeshStandardMaterial;
+        allStandardMats.push(std);
+        const slot = classifyAvatarSlot(`${mat.name} ${mesh.name}`, profile);
+        if (slot !== 'other') {
+          this.glbSlotMaterials[slot].push(std);
+        }
+      }
+    });
+
+    // If a bare base mesh (e.g. Quaternius Universal Base) has only unnamed/generic materials,
+    // bind them to 'skin' so skin tone customization works immediately.
+    if (this.glbSlotMaterials.skin.length === 0 && allStandardMats.length > 0) {
+      this.glbSlotMaterials.skin.push(...allStandardMats);
+    }
+
+    this.glbMorphTargetNames = Array.from(morphSet);
+    this.hips.visible = false;
+    this.root.add(model);
+    model.updateMatrixWorld(true);
+
+    // Attach modular hair BEFORE starting AnimationMixer so bone.attach() captures exact bind pose
+    await this.attachGlbHair(assets, model, profile);
+
+    // Setup AnimationMixer with embedded clips + optional shared animation library GLB
+    const clips: THREE.AnimationClip[] = [...loaded.animations];
+    if (profile?.animationGlbUrl) {
+      const extraClips = await assets.loadAnimations(profile.animationGlbUrl);
+      clips.push(...extraClips);
+    }
+    this.setupGlbAnimations(model, clips, profile);
+
+    this.applyAppearance(this.currentAppearance);
+    return true;
+  }
+
+  private findBoneByCandidates(
+    root: THREE.Object3D,
+    candidates: readonly string[],
+  ): THREE.Object3D | null {
+    const normalized = candidates.map((c) => c.toLowerCase());
+    let found: THREE.Object3D | null = null;
+    root.traverse((node) => {
+      if (found) return;
+      const lower = node.name.toLowerCase();
+      if (normalized.some((c) => lower === c || lower.endsWith(`:${c}`))) {
+        found = node;
+      }
+    });
+    if (found) return found;
+    root.traverse((node) => {
+      if (found) return;
+      const lower = node.name.toLowerCase();
+      if (normalized.some((c) => lower.includes(c))) {
+        found = node;
+      }
+    });
+    return found;
+  }
+
+  private setupGlbAnimations(
+    model: THREE.Object3D,
+    clips: THREE.AnimationClip[],
+    profile?: AvatarGlbProfile,
+  ): void {
+    this.glbAvailableClipCount = clips.length;
+    this.glbActions.clear();
+    this.glbMappedClips = {};
+
+    if (clips.length === 0) return;
+
+    const mixer = new THREE.AnimationMixer(model);
+    this.glbMixer = mixer;
+    const clipNames = clips.map((c) => c.name);
+    const states: AvatarLocomotionState[] = ['idle', 'walk', 'run', 'jump'];
+
+    for (const state of states) {
+      const matchedName = resolveClipNameForState(clipNames, state, profile?.clipOverrides);
+      if (!matchedName) continue;
+      const clip = clips.find((c) => c.name === matchedName);
+      if (!clip) continue;
+
+      const action = mixer.clipAction(clip);
+      if (state === 'jump' && !/loop/i.test(clip.name)) {
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = true;
+      } else {
+        action.setLoop(THREE.LoopRepeat, Infinity);
+      }
+      this.glbActions.set(state, action);
+      this.glbMappedClips[state] = clip.name;
+    }
+
+    const startAction = this.glbActions.get('idle') ?? this.glbActions.values().next().value;
+    if (startAction) {
+      this.activeAnimState = this.glbActions.has('idle') ? 'idle' : (Array.from(this.glbActions.keys())[0] ?? 'idle');
+      startAction.reset().play();
+    }
+  }
+
+  private async attachGlbHair(
+    assets: AssetManager,
+    model: THREE.Object3D,
+    profile?: AvatarGlbProfile,
+  ): Promise<void> {
+    if (!profile?.hairGlbUrl) return;
+    const headBone = this.findBoneByCandidates(
+      model,
+      profile.headBoneNames ?? ['head', 'mixamorighead', 'def-spine.006', 'bip001 head'],
+    );
+    if (!headBone) return;
+
+    const hairObj = await assets.loadGlbScene(profile.hairGlbUrl);
+    if (!hairObj || this.glbModel !== model) return;
+
+    const hairMatCache = new Map<THREE.Material, THREE.Material>();
+    hairObj.traverse((node) => {
+      const mesh = node as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      const rawMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const nextMats = rawMats.map((m) => {
+        if (!m) return this.hairMat;
+        const existing = hairMatCache.get(m);
+        if (existing) return existing;
+        const cloned = m.clone();
+        hairMatCache.set(m, cloned);
+        this.glbClonedMaterials.push(cloned);
+        if ((cloned as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+          this.glbSlotMaterials.hair.push(cloned as THREE.MeshStandardMaterial);
+        }
+        return cloned;
+      });
+      mesh.material = Array.isArray(mesh.material) ? nextMats : (nextMats[0] ?? this.hairMat);
+    });
+
+    if (profile.hairOffset) {
+      hairObj.position.set(profile.hairOffset.x, profile.hairOffset.y, profile.hairOffset.z);
+    }
+    if (profile.hairScale) {
+      hairObj.scale.setScalar(profile.hairScale);
+    }
+
+    if (profile.hairAttachMode === 'bind_pose') {
+      // Hair vertices are positioned in bind-pose model space (e.g. Quaternius Origin-at-0)
+      model.add(hairObj);
+      model.updateMatrixWorld(true);
+      headBone.attach(hairObj);
+    } else {
+      headBone.add(hairObj);
+    }
+    this.glbHairAttachment = hairObj;
+  }
+
+  private detachGlb(): void {
+    if (this.glbMixer && this.glbModel) {
+      this.glbMixer.stopAllAction();
+      this.glbMixer.uncacheRoot(this.glbModel);
+    }
+    this.glbMixer = null;
+    this.glbActions.clear();
+    this.glbMappedClips = {};
+    this.glbAvailableClipCount = 0;
+    this.glbMorphTargetNames = [];
+
+    if (this.glbHairAttachment) {
+      this.glbHairAttachment.removeFromParent();
+      this.glbHairAttachment = null;
+    }
+
+    for (const mat of this.glbClonedMaterials) {
+      mat.dispose();
+    }
+    this.glbClonedMaterials.length = 0;
+    for (const key of Object.keys(this.glbSlotMaterials) as Array<keyof typeof this.glbSlotMaterials>) {
+      this.glbSlotMaterials[key].length = 0;
     }
 
     if (this.glbModel) {
       this.root.remove(this.glbModel);
+      this.glbModel = null;
     }
-    this.glbModel = loaded.object;
-    this.hips.visible = false;
-    this.root.add(this.glbModel);
-    applyMorphTargetsToObject(this.glbModel, this.currentAppearance.morphTargets);
-    return true;
+    this.glbAssetId = null;
+    this.glbProfile = undefined;
+    this.hips.visible = true;
+  }
+
+  isUsingGlb(): boolean {
+    return this.glbModel !== null;
+  }
+
+  setPreviewAnimationState(state: AvatarLocomotionState | null): void {
+    this.forcedAnimState = state;
+  }
+
+  getGlbDebugInfo(): CharacterGlbDebugInfo {
+    return {
+      usingGlb: this.glbModel !== null,
+      assetId: this.glbAssetId,
+      activeState: this.activeAnimState,
+      mappedClips: { ...this.glbMappedClips },
+      availableClipCount: this.glbAvailableClipCount,
+      morphTargets: [...this.glbMorphTargetNames],
+      hasBoneHair: this.glbHairAttachment !== null || this.glbSlotMaterials.hair.length > 0,
+      hasBoneOutfit: this.glbSlotMaterials.top.length > 0,
+    };
   }
 
   private buildProceduralRig(): void {
@@ -417,9 +714,21 @@ export class CharacterRig {
     const app = sanitizeAppearance(raw);
     this.currentAppearance = app;
 
-    // If a real GLB avatar is attached, drive its morphTargetInfluences directly
+    // If a real GLB avatar is attached, drive its morphTargetInfluences & cloned material slots
     if (this.glbModel) {
-      applyMorphTargetsToObject(this.glbModel, app.morphTargets);
+      const expandedMorphs = expandMorphTargetWeights(app.morphTargets, this.glbProfile);
+      applyMorphTargetsToObject(this.glbModel, expandedMorphs);
+
+      for (const mat of this.glbSlotMaterials.skin) mat.color.set(app.skinTone);
+      for (const mat of this.glbSlotMaterials.hair) mat.color.set(app.hairColor);
+      for (const mat of this.glbSlotMaterials.top) mat.color.set(app.outfit.topColor);
+      for (const mat of this.glbSlotMaterials.bottom) mat.color.set(app.outfit.bottomColor);
+      for (const mat of this.glbSlotMaterials.shoes) mat.color.set(app.outfit.shoesColor);
+      for (const mat of this.glbSlotMaterials.eye) mat.color.set(app.eyeColor);
+
+      if (this.glbHairAttachment) {
+        this.glbHairAttachment.visible = app.hairStyle !== 'buzz';
+      }
     }
 
     // Colors & materials
@@ -957,11 +1266,45 @@ export class CharacterRig {
   }
 
   /**
-   * 60 FPS procedural animation (breathing idle + walk cycle).
+   * 60 FPS animation update: drives AnimationMixer crossfade (Idle/Walk/Run/Jump)
+   * when a rigged GLB is attached, or procedural breathing/walk cycle otherwise.
    * Called strictly from the Three.js scene loop, never via React.
    */
-  updateAnimation(dt: number, moveSpeedNormalized: number = 0): void {
+  updateAnimation(
+    dt: number,
+    moveSpeedNormalized: number = 0,
+    isGrounded: boolean = true,
+  ): void {
     this.animClock += dt;
+
+    if (this.glbMixer) {
+      const desiredState =
+        this.forcedAnimState ??
+        resolveLocomotionState(moveSpeedNormalized, isGrounded, this.activeAnimState);
+
+      if (desiredState !== this.activeAnimState) {
+        const nextAction = this.glbActions.get(desiredState) ?? this.glbActions.get('idle');
+        const prevAction = this.glbActions.get(this.activeAnimState);
+        if (nextAction && nextAction !== prevAction) {
+          const fade = getCrossFadeDuration(this.activeAnimState, desiredState);
+          nextAction.reset();
+          nextAction.setEffectiveTimeScale(1);
+          nextAction.setEffectiveWeight(1);
+          nextAction.play();
+          if (prevAction && fade > 0) {
+            prevAction.crossFadeTo(nextAction, fade, false);
+          } else {
+            prevAction?.stop();
+          }
+        }
+        this.activeAnimState = desiredState;
+      }
+
+      if (dt > 0) {
+        this.glbMixer.update(dt);
+      }
+      return;
+    }
 
     // Gentle idle breathing
     const breath = Math.sin(this.animClock * 2.1) * 0.008;
@@ -1005,6 +1348,9 @@ export class CharacterRig {
   }
 
   dispose(): void {
+    // Detach GLB first so cached template geometries inside AssetManager are never disposed
+    this.detachGlb();
+
     this.clearContainer(this.hairContainer);
     this.clearContainer(this.topContainer);
     this.clearContainer(this.bottomContainer);

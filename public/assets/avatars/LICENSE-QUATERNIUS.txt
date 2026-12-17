@@ -1,0 +1,65 @@
+Quaternius CC0 Asset Attribution & License Record
+=================================================
+Verified on: 2026-12-17
+Status: PoC / Test Model for V2 Stage 2 (NOT final art)
+
+1. Universal Base Characters (by Quaternius / Tomás Laulhé)
+   - Official page: https://quaternius.com/packs/universalbasecharacters.html
+   - Download page (itch.io): https://quaternius.itch.io/universal-base-characters
+   - Declared license on official page: CC0 1.0 Universal (Public Domain Dedication)
+   - License URL linked on official page: https://creativecommons.org/publicdomain/zero/1.0/
+   - Stated terms: "Free to use in personal, educational and commercial projects. (CC0 License)"
+
+2. Universal Animation Library (by Quaternius / Tomás Laulhé)
+   - Official page: https://quaternius.com/packs/universalanimationlibrary.html
+   - Download page (itch.io): https://quaternius.itch.io/universal-animation-library
+   - Declared license on official page: CC0 1.0 Universal (Public Domain Dedication)
+   - License URL linked on official page: https://creativecommons.org/publicdomain/zero/1.0/
+   - Stated terms: "Free to use in personal, educational and commercial projects. (CC0 License)"
+
+CC0 1.0 Universal Summary
+-------------------------
+The person who associated a work with this deed has dedicated the work to the
+public domain by waiving all of his or her rights to the work worldwide under
+copyright law, including all related and neighboring rights, to the extent
+allowed by law.
+
+You can copy, modify, distribute and perform the work, even for commercial
+purposes, all without asking permission.
+
+No warranties are given. The work is provided "as is". For the full legal code,
+see: https://creativecommons.org/publicdomain/zero/1.0/legalcode.txt
+
+Notes on Local Modifications
+----------------------------
+- Extracted 1 base character mesh, 1 modular hair piece, and the 4 core locomotion
+  animation clips (Idle, Walk, Run, Jump) for the Stage 2 proof of concept.
+- Injected synthetic morph targets (`weight`, `muscle`) via script strictly to
+  validate the glTF morph-target pipeline (not sculpted final blend shapes).
+- Compressed with Meshopt (`EXT_meshopt_compression`) using @gltf-transform.
+
+=====================================================================
+Verbatim License Files Extracted from Downloaded Official Archives
+=====================================================================
+
+--- Universal Base Characters[Standard]/License_Standard.txt ---
+This is the standard FREE version of the Universal Base Characters Kit, which only contains
+a portion of the models. You can buy the SOURCE version which has all the models with rigged .blends,
+and Unity(URP), Unreal Engine and Godot projects with custom shaders already set up.
+
+You can get the other version from the website https://quaternius.com
+
+License:
+CC0 1.0 Universal (CC0 1.0)
+Public Domain Dedication
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Models by @Quaternius
+
+--- Universal Animation Library[Standard]/License.txt ---
+License:
+CC0 1.0 Universal (CC0 1.0)
+Public Domain Dedication
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Models by @Quaternius
